@@ -41,11 +41,27 @@ pub fn detect() -> Vec<EmbeddedTarget> {
         ),
         entry(
             "codex",
-            "Codex",
+            "ChatGPT",
             &apps,
             &support.join("Codex"),
             Some("codex-browser-app"),
-            "launch Codex with --remote-debugging-port=9223",
+            "open -a \"ChatGPT\" --args --remote-debugging-port=9223",
+        ),
+        entry(
+            "claude",
+            "Claude",
+            &apps,
+            &support.join("Claude"),
+            None,
+            "open -a \"Claude\" --args --remote-debugging-port=9228",
+        ),
+        entry(
+            "vscode",
+            "Visual Studio Code",
+            &apps,
+            &support.join("Code"),
+            None,
+            "open -a \"Visual Studio Code\" --args --remote-debugging-port=9227",
         ),
         entry(
             "antigravity",
@@ -72,6 +88,21 @@ pub fn detect() -> Vec<EmbeddedTarget> {
             "launch Windsurf with --remote-debugging-port=9226",
         ),
     ];
+    if support.join("JetBrains").is_dir() {
+        out.push(EmbeddedTarget {
+            id: "jetbrains".to_string(),
+            app: "JetBrains IDEs".to_string(),
+            app_path: None,
+            data_dir: Some(support.join("JetBrains")),
+            partition: None,
+            cookie_db: None,
+            launch: None,
+            note: Some(
+                "JCEF embedded browser; cookie sync needs JetBrains JVM/remote-debugging options and is not implemented."
+                    .to_string(),
+            ),
+        });
+    }
     if apps.join("PandaCode.app").exists() {
         out.push(EmbeddedTarget {
             id: "pandacode".to_string(),

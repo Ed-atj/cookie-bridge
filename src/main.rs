@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
 use cookie_bridge::config::{Config, Overrides};
 use cookie_bridge::diting::DitingClient;
-use cookie_bridge::{browser, cdp, embedded, firefox, mcp, profile, sync};
+use cookie_bridge::{browser, cdp, embedded, firefox, mcp, profile, safari, sync};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -40,6 +40,8 @@ enum Command {
     Browsers(BrowsersArgs),
     /// Review built-in app browsers and live CDP targets
     Targets(TargetsArgs),
+    /// Relaunch a built-in app with a local `DevTools` port
+    Launch(LaunchArgs),
 }
 
 #[derive(Debug, Args, Clone)]
@@ -127,6 +129,15 @@ struct BrowsersArgs {
 }
 
 #[derive(Debug, Args)]
+struct LaunchArgs {
+    /// Built-in app id, e.g. t3code, codex, antigravity, claude, cursor
+    id: String,
+    /// Local `DevTools` port
+    #[arg(long, default_value_t = 9222)]
+    port: u16,
+}
+
+#[derive(Debug, Args)]
 struct TargetsArgs {
     /// Show live page targets at this `DevTools` URL
     #[arg(long)]
@@ -190,6 +201,7 @@ async fn run() -> Result<()> {
         Command::Config(args) => config_command(&args, cli.config.as_deref()),
         Command::Browsers(args) => browsers_command(&args),
         Command::Targets(args) => targets_command(&args).await,
+        Command::Launch(args) => launch_command(&args).await,
     }
 }
 
@@ -341,10 +353,10 @@ async fn doctor_command(args: DoctorArgs, config_path: Option<&std::path::Path>)
             println!(
                 "  {:<12} {:<9} source={:<3} target={:<3} {}",
                 item.id,
-                if item.family == browser::Family::Chromium {
-                    "chromium"
-                } else {
-                    "firefox"
+                match item.family {
+                    browser::Family::Chromium => "chromium",
+                    browser::Family::Firefox => "firefox",
+                    browser::Family::Safari => "safari",
                 },
                 if item.can_source() { "yes" } else { "no" },
                 if item.can_target() { "yes" } else { "no" },
@@ -374,6 +386,7 @@ fn list_command(args: &ListArgs, config_path: Option<&std::path::Path>) -> Resul
             profile::list_domains(profile_path, &settings.blocked_domains)?
         }
         browser::Family::Firefox => firefox::list_domains(profile_path, &settings.blocked_domains)?,
+        browser::Family::Safari => safari::list_domains(profile_path, &settings.blocked_domains)?,
     };
     let domains: Vec<_> = domains
         .into_iter()
@@ -398,6 +411,86 @@ fn list_command(args: &ListArgs, config_path: Option<&std::path::Path>) -> Resul
         );
     }
     Ok(())
+}
+
+async fn launch_command(args: &LaunchArgs) -> Result<()> {
+    #[cfg(not(target_os = "macos"))]
+    {
+        anyhow::bail!(
+            "launch helper is macOS-only; start the app with --remote-debugging-port manually"
+        );
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let target = embedded::detect()
+            .into_iter()
+            .find(|target| {
+                target.id.eq_ignore_ascii_case(&args.id)
+                    || target.app.eq_ignore_ascii_case(&args.id)
+            })
+            .with_context(|| {
+                format!(
+                    "unknown built-in app {:?}; run `cookie-bridge targets`",
+                    args.id
+                )
+            })?;
+        let app = target.app_path.as_deref().with_context(|| {
+            format!(
+                "no app bundle detected for {}; launch it manually with --remote-debugging-port={}",
+                target.app, args.port
+            )
+        })?;
+        let output = std::process::Command::new("ps")
+            .args(["-ax", "-o", "command="])
+            .output()
+            .context("listing processes")?;
+        let processes = String::from_utf8_lossy(&output.stdout);
+        if processes.contains(&app.to_string_lossy().to_string()) {
+            anyhow::bail!(
+                "{} is running; quit it, then run this command again",
+                target.app
+            );
+        }
+        let status = std::process::Command::new("open")
+            .arg("-a")
+            .arg(app)
+            .arg("--args")
+            .arg(format!("--remote-debugging-port={}", args.port))
+            .status()
+            .context("running open")?;
+        if !status.success() {
+            anyhow::bail!("open exited with {status}");
+        }
+        let base = format!("http://127.0.0.1:{}", args.port);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(12);
+        loop {
+            match cdp::live_targets(&base).await {
+                Ok(targets) if !targets.is_empty() => {
+                    println!("{} is listening at {base}", target.app);
+                    for live in targets {
+                        println!("{}\t{}\t{}", live.id, live.title, live.url);
+                    }
+                    return Ok(());
+                }
+                _ if std::time::Instant::now() < deadline => {
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                }
+                Ok(_) => {
+                    println!(
+                        "{base} is reachable but has no page targets yet; open the embedded browser."
+                    );
+                    return Ok(());
+                }
+                Err(error) => {
+                    println!("could not reach {base}: {error:#}");
+                    println!(
+                        "The app may not accept --remote-debugging-port; launch it from its own CLI with the flag."
+                    );
+                    return Ok(());
+                }
+            }
+        }
+    }
 }
 
 async fn targets_command(args: &TargetsArgs) -> Result<()> {
@@ -445,6 +538,7 @@ async fn targets_command(args: &TargetsArgs) -> Result<()> {
         }
     }
     println!();
+    println!("Launch helper: cookie-bridge launch <id> --port 9222");
     println!("Live sync: launch the app with --remote-debugging-port, run");
     println!("  cookie-bridge targets --cdp-url http://127.0.0.1:<port>");
     println!("then pass --to cdp --target-cdp <url> --cdp-target <id|title|url>.");

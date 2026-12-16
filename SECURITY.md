@@ -29,6 +29,11 @@ these boundaries:
   Chromium does not revoke the Diting copy.
 - **Local Diting.** Diting is expected to listen on `127.0.0.1`. Exposing port
   8089 to an untrusted network is outside the supported configuration.
+- **Profile backups.** Chromium and Firefox profile writes require the browser
+  to be closed and create a timestamped backup of the cookie database. Firefox
+  stores cookie values in plaintext in `cookies.sqlite`.
+- **Safari is read-only.** The source reads `Cookies.binarycookies`; macOS may
+  require Full Disk Access. Safari writes are not supported.
 - **Live CDP targets.** Built-in app browsers are written through a DevTools
   port the user enables with `--remote-debugging-port`. Keep that port bound to
   `127.0.0.1`; anyone who can reach it can read or change the app's session.

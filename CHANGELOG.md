@@ -3,6 +3,25 @@
 All notable changes to this project are documented here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## [0.4.0] - 2026-12-16
+
+### Added
+
+- Multi-profile and channel detection: Chrome Beta/Dev/Canary, Edge
+  Beta/Dev/Canary, Brave Beta/Nightly, Vivaldi Snapshot, Opera GX/Beta/Developer,
+  plus non-default profiles such as `Profile 2`.
+- Firefox-family profile writes with a timestamped `cookies.sqlite` backup.
+- Read-only Safari `Cookies.binarycookies` source, with a Full Disk Access hint.
+- `cookie-bridge launch <app>` helper for built-in app browsers.
+- Built-in app detection for Claude, ChatGPT/Codex, VS Code, and JetBrains JCEF
+  review notes.
+- Better profile paths for Arc, ChatGPT Atlas, Comet and Dia.
+
+### Notes
+
+- Safari and Orion remain read-only or unsupported for writes.
+- JetBrains and PandaCode are not CDP cookie targets.
+
 ## [0.3.0] - 2026-12-16
 
 ### Added

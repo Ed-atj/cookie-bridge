@@ -21,10 +21,12 @@ source browser; the target gets a scoped, temporary or backed-up copy.
 | Family | Browsers | Source | Target |
 |---|---|---|---|
 | Chromium | Chromium, ungoogled-chromium, Chrome, Edge, Brave, Vivaldi, Opera, Arc, ChatGPT Atlas, Perplexity Comet, Dia | Yes | Yes, when closed |
-| Firefox | Firefox, Zen, LibreWolf, Waterfox, Mullvad Browser | Yes | Not yet |
-| WebKit | Safari, Orion | Not yet | No |
+| Firefox | Firefox, Zen, LibreWolf, Waterfox, Mullvad Browser | Yes | Yes, when closed |
+| WebKit | Safari | Read-only source (Full Disk Access required) | No |
+| WebKit | Orion | No | No |
 | Agent engine | Diting | Yes | Yes |
-| Embedded / Electron | T3 Code, Codex, Antigravity, Cursor, Windsurf (built-in browsers) | Yes, via live CDP | Yes, via live CDP |
+| Embedded / Electron | T3 Code, ChatGPT/Codex, Claude, Antigravity, Cursor, Windsurf, VS Code | Yes, via live CDP | Yes, via live CDP |
+| Embedded / JCEF | JetBrains IDEs | No (needs JetBrains JVM options) | No |
 | Embedded / WebKit | PandaCode | No Chromium cookie store detected | No |
 | Custom | Any standard Chromium profile | Yes | Yes, with `--target-profile` |
 
@@ -84,6 +86,12 @@ cookie-bridge sync --from chrome --to edge --write-profile github.com
 # Firefox → Chromium profile
 cookie-bridge sync --from firefox --to chromium --write-profile mail.google.com
 
+# Chrome → Firefox profile, with Firefox closed
+cookie-bridge sync --from chrome --to firefox --write-profile github.com
+
+# Safari → Diting (Full Disk Access required)
+cookie-bridge sync --from safari --to diting github.com
+
 # Inspect cookie names/counts without writing anything
 cookie-bridge sync --from arc --dry-run github.com
 
@@ -115,7 +123,8 @@ reliable path is a live DevTools endpoint:
 cookie-bridge targets
 
 # 2. Quit the app, then relaunch it with a local debugging port
-open -a "T3 Code (Beta)" --args --remote-debugging-port=9222
+cookie-bridge launch t3code --port 9222
+# or: open -a "T3 Code (Beta)" --args --remote-debugging-port=9222
 
 # 3. See the page targets; open the built-in browser to the site first
 cookie-bridge targets --cdp-url http://127.0.0.1:9222
@@ -130,9 +139,10 @@ browser is already showing the site, it is selected automatically. Ports are
 examples; use any free local port. Read from a built-in browser with
 `--from cdp --source-cdp <url>`.
 
-PandaCode currently has no Chromium cookie store (WebKit/Tauri), so CDP cookie
-sync is unavailable there. Keep debugging ports bound to `127.0.0.1` and close
-the app when finished.
+Detected built-in apps include T3 Code, ChatGPT/Codex, Claude, Antigravity,
+Cursor, Windsurf and VS Code. JetBrains IDEs use JCEF and need JetBrains-specific
+debug options. PandaCode has no Chromium cookie store detected (WebKit/Tauri).
+Keep debugging ports bound to `127.0.0.1` and close the app when finished.
 
 ```sh
 cookie-bridge sync \
@@ -204,10 +214,11 @@ it still refuses a running browser.
    own cookies using the platform key.
 4. Reads cookies for the named domain over CDP.
 
-### Firefox source
+### Firefox source and target
 
-Reads `moz_cookies` from the profile's `cookies.sqlite`. Firefox stores values
-in plaintext.
+Reads and writes `moz_cookies` in the profile's `cookies.sqlite`. Firefox stores
+values in plaintext. The browser must be closed for writes; the original
+database is backed up first.
 
 ### Chromium target
 
@@ -216,6 +227,12 @@ in plaintext.
 3. Launches the target browser headless on a temporary profile copy and writes
    cookies via CDP.
 4. Closes the browser gracefully, then copies the updated database back.
+
+### Safari source
+
+Reads Safari's `Cookies.binarycookies` file. The file is unencrypted, but macOS
+usually requires Full Disk Access for the terminal or app reading it. Safari is
+read-only; profile writes are not supported.
 
 ### Diting target
 
@@ -254,8 +271,9 @@ The hard blocklist cannot be disabled. Extra blocked domains are additive.
 
 ## Limitations
 
-- Safari's `Cookies.binarycookies` + Keychain format is not supported yet.
-- Firefox profile writes are not implemented yet; Firefox is a source.
+- Safari is a read-only source and usually needs Full Disk Access.
+- Firefox targets work only while Firefox is closed; the cookie DB is backed up.
+- Profile writes are Chromium/Firefox only. Safari and Orion targets are not supported.
 - Built-in app browsers require relaunching the app with
   `--remote-debugging-port`; the app must expose a CDP page target for the
   embedded browser.

@@ -16,6 +16,7 @@ use crate::diting::DitingClient;
 use crate::embedded;
 use crate::firefox;
 use crate::profile;
+use crate::safari;
 use crate::sync::{self, SyncRequest};
 
 #[derive(Debug, Clone)]
@@ -175,6 +176,7 @@ impl CookieBridgeServer {
         let domains = match source.family {
             Family::Chromium => profile::list_domains(profile_path, &self.settings.blocked_domains),
             Family::Firefox => firefox::list_domains(profile_path, &self.settings.blocked_domains),
+            Family::Safari => safari::list_domains(profile_path, &self.settings.blocked_domains),
         }
         .map_err(mcp_error)?;
         let filtered: Vec<_> = domains
@@ -193,7 +195,7 @@ impl CookieBridgeServer {
 #[allow(clippy::unused_async_trait_impl)]
 #[tool_handler(
     name = "cookie-bridge",
-    version = "0.3.0",
+    version = "0.4.0",
     instructions = "Move cookies for one named domain between Chromium-family browsers, Firefox-family sources, Diting, and live CDP targets for built-in app browsers. Call check_status, list_browsers and list_targets first. A profile target requires a closed browser and write_profile=true. A CDP target requires the app launched with --remote-debugging-port and an explicit target selector when more than one page exists. 1Password is always blocked; never ask to sync it. Cookies are bearer credentials, so only sync sites the user explicitly names."
 )]
 impl ServerHandler for CookieBridgeServer {
@@ -201,7 +203,7 @@ impl ServerHandler for CookieBridgeServer {
         ServerConfig::new(
             ServerCapabilities::builder().enable_tools().build(),
         )
-        .with_server_info(Implementation::new("cookie-bridge", "0.3.0"))
+        .with_server_info(Implementation::new("cookie-bridge", "0.4.0"))
         .with_instructions(
             "Move browser logins for one named domain. Tools: check_status, list_browsers, list_targets, sync_cookies, list_cookie_domains. Sources: Chromium-family and Firefox-family profiles, or live CDP. Targets: Diting, a closed Chromium-family profile with write_profile=true, or a live CDP app target. 1Password is always blocked. Never sync a site the user did not explicitly name.",
         )

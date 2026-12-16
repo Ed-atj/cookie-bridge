@@ -14,8 +14,10 @@ pub mod firefox;
 pub mod mcp;
 pub mod paths;
 pub mod profile;
+pub mod safari;
 pub mod sync;
 pub mod target_chromium;
+pub mod target_firefox;
 
 /// Default Diting HTTP endpoint.
 pub const DEFAULT_DITING_URL: &str = "http://127.0.0.1:8089";

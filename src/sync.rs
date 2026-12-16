@@ -15,7 +15,9 @@ use crate::cookie::{CdpCookie, cookie_names};
 use crate::diting::DitingClient;
 use crate::domain::{is_blocked, normalize_domain};
 use crate::firefox;
+use crate::safari;
 use crate::target_chromium;
+use crate::target_firefox;
 
 #[derive(Debug, Clone, Default)]
 pub struct SyncRequest {
@@ -39,6 +41,7 @@ pub struct SyncRequest {
 pub enum TargetKind {
     Diting,
     Chromium,
+    Firefox,
     Cdp,
 }
 
@@ -114,19 +117,18 @@ pub async fn run(settings: &Settings, request: SyncRequest) -> Result<Vec<Domain
             request.target_profile.as_deref(),
             request.target_binary.as_deref(),
         )?;
-        if target.family != Family::Chromium {
-            bail!(
-                "writing into {} is not implemented; use --to diting or --to cdp",
-                target.name
-            );
-        }
         if !request.write_profile {
             bail!(
                 "refusing to modify {} without --write-profile; close the browser first and re-run",
                 target.name
             );
         }
-        (TargetKind::Chromium, Some(target))
+        let kind = match target.family {
+            Family::Chromium => TargetKind::Chromium,
+            Family::Firefox => TargetKind::Firefox,
+            Family::Safari => bail!("Safari profile writes are not supported"),
+        };
+        (kind, Some(target))
     };
 
     let mut domains = Vec::new();
@@ -205,6 +207,13 @@ pub async fn run(settings: &Settings, request: SyncRequest) -> Result<Vec<Domain
                     .context("source Firefox browser has no profile")?;
                 firefox::read_cookies(profile, &domains, &settings.blocked_domains)?
             }
+            Family::Safari => {
+                let cookie_file = source
+                    .profile
+                    .as_deref()
+                    .context("source Safari browser has no cookie file")?;
+                safari::read_cookies(cookie_file, &domains, &settings.blocked_domains)?
+            }
         }
     };
 
@@ -261,6 +270,32 @@ pub async fn run(settings: &Settings, request: SyncRequest) -> Result<Vec<Domain
                 results.push(result);
             }
             Ok(results)
+        }
+        TargetKind::Firefox => {
+            let target = target_browser.expect("resolved above");
+            let mut all = Vec::new();
+            for request in &landing {
+                if let Some(cookies) = by_domain.get(&request.domain) {
+                    all.extend(cookies.iter().cloned());
+                }
+            }
+            if all.is_empty() {
+                bail!("no cookies found for the requested domains");
+            }
+            let written = target_firefox::write_profile(&target, &all)?;
+            Ok(landing
+                .into_iter()
+                .map(|request| {
+                    let cookies = by_domain.get(&request.domain).cloned().unwrap_or_default();
+                    let mut result =
+                        base_result(&source_name, &target.name, &request, &cookies, dry_run);
+                    result.backup = Some(written.backup.clone());
+                    result.profile_written = true;
+                    result.verified = written.missing.is_empty();
+                    result.missing.clone_from(&written.missing);
+                    result
+                })
+                .collect())
         }
         TargetKind::Cdp => {
             let base = request

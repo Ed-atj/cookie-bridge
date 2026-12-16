@@ -65,25 +65,27 @@ create a second session for the same site unless the cookies expired.
 # Quit the target browser first.
 cookie-bridge sync --from chrome --to edge --write-profile github.com
 cookie-bridge sync --from firefox --to chromium --write-profile mail.google.com
+cookie-bridge sync --from chrome --to firefox --write-profile github.com
 ```
 
 The tool refuses if the target profile has a live lock. It backs up the target
-cookie database as `Cookies.bak-<timestamp>` next to the original. Report the
+cookie database as `Cookies.bak-<timestamp>` (Chromium) or
+`cookies.sqlite.bak-<timestamp>` (Firefox) next to the original. Report the
 backup path to the user.
 
-Supported targets today are Chromium-family profiles: Chromium, Chrome, Edge,
-Brave, Vivaldi, Opera, Arc, Atlas, Comet, and Dia where their binaries support a
-headless launch. Firefox is a source, not yet a target. Safari is unsupported.
+Supported targets: Chromium-family profiles and Firefox-family profiles.
+Safari is a read-only source and usually needs Full Disk Access; Safari/Orion
+writes are unsupported.
 
 ## Built-in app browsers (live CDP)
 
-T3 Code, Codex, Antigravity, Cursor and Windsurf embed Chromium browsers.
-Review them and use a local debugging port:
+T3 Code, ChatGPT/Codex, Claude, Antigravity, Cursor, Windsurf and VS Code
+embed Chromium browsers. Review them and use a local debugging port:
 
 ```sh
 cookie-bridge targets
 # Quit the app, then relaunch with debugging:
-open -a "T3 Code (Beta)" --args --remote-debugging-port=9222
+cookie-bridge launch t3code --port 9222
 cookie-bridge targets --cdp-url http://127.0.0.1:9222
 cookie-bridge sync --from chrome --to cdp \
   --target-cdp http://127.0.0.1:9222 --cdp-target github.com github.com
@@ -91,9 +93,10 @@ cookie-bridge sync --from chrome --to cdp \
 
 Open the built-in browser to the site first; it is selected automatically by
 host. Otherwise pass `--cdp-target` with a target id, title or URL substring.
-Read from the app with `--from cdp --source-cdp <url>`. PandaCode has no
-Chromium cookie store (WebKit/Tauri) and cannot be synced this way. Keep debug
-ports on `127.0.0.1` and quit the app when done.
+Read from the app with `--from cdp --source-cdp <url>`. JetBrains IDEs use JCEF
+and need JetBrains-specific debug options. PandaCode has no Chromium cookie
+store (WebKit/Tauri) and cannot be synced this way. Keep debug ports on
+`127.0.0.1` and quit the app when done.
 
 ## MCP
 
@@ -126,7 +129,7 @@ Workflow:
 - `Diting is not answering`: start Diting on `127.0.0.1:8089`.
 - `appears to be running`: quit the target browser and retry.
 - `no binary`: pass `--source-binary` or `--target-binary`, or use a profile path.
-- `Firefox` target error: use `--to diting`, `--to cdp`, or a Chromium-family target.
+- `Safari` permission error: grant Full Disk Access to the terminal/app reading the cookie file.
 - `no live target matches`: open the built-in browser to the site, then run
   `targets --cdp-url` and pass a `--cdp-target` substring.
 - `refusing <domain>: blocked by policy`: do not bypass; explain to the user.
