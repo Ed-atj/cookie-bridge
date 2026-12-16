@@ -150,7 +150,7 @@ impl CookieBridgeServer {
 #[allow(clippy::unused_async_trait_impl)]
 #[tool_handler(
     name = "cookie-bridge",
-    version = "0.2.0",
+    version = "0.2.1",
     instructions = "Move cookies for one named domain between Chromium-family browsers, Firefox-family sources, and Diting. Call check_status and list_browsers first. A browser target requires a closed profile and write_profile=true. 1Password is always blocked; never ask to sync it. Cookies are bearer credentials, so only sync sites the user explicitly names."
 )]
 impl ServerHandler for CookieBridgeServer {
@@ -158,7 +158,7 @@ impl ServerHandler for CookieBridgeServer {
         ServerConfig::new(
             ServerCapabilities::builder().enable_tools().build(),
         )
-        .with_server_info(Implementation::new("cookie-bridge", "0.2.0"))
+        .with_server_info(Implementation::new("cookie-bridge", "0.2.1"))
         .with_instructions(
             "Move browser logins for one named domain. Tools: check_status, list_browsers, sync_cookies, list_cookie_domains. Sources: Chromium-family and Firefox-family profiles. Targets: Diting or a closed Chromium-family profile with write_profile=true. 1Password is always blocked. Never sync a site the user did not explicitly name.",
         )

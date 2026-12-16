@@ -13,8 +13,8 @@ use cookie_bridge::{browser, firefox, mcp, profile, sync};
 #[command(
     name = "cookie-bridge",
     version,
-    about = "Copy selected Chromium cookies into Diting sessions",
-    long_about = "Copy selected Chromium cookies into a fresh Diting session. Cookies are decrypted by a temporary headless Chromium and never printed. 1Password is always blocked."
+    about = "Move browser logins between Chromium, Firefox, and AI browsers",
+    long_about = "Copy cookies for a named site between Chromium-family browsers, Firefox-family browsers, and Diting. Cookies are decrypted by the source browser itself and never printed. 1Password is always blocked."
 )]
 struct Cli {
     /// Path to config.toml (default: platform config directory)
@@ -26,13 +26,13 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Export cookies for one or more domains and create Diting sessions
+    /// Sync one or more domains to Diting or another browser profile
     Sync(SyncArgs),
     /// Run the MCP stdio server
     Mcp(McpArgs),
-    /// Show detected paths, Diting health, and the effective blocklist
+    /// Show detected browsers, Diting health, and the effective blocklist
     Doctor(DoctorArgs),
-    /// List cookie domains in the Chromium profile without decrypting values
+    /// List cookie domains in a browser profile without decrypting values
     List(ListArgs),
     /// Print or initialise config.toml
     Config(ConfigArgs),

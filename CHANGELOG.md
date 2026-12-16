@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## [0.2.1] - 2026-12-16
+
+### Changed
+
+- CLI help now describes the multi-browser model instead of Diting-only sync.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added
