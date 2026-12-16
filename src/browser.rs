@@ -205,13 +205,14 @@ fn default_binary(family: Family) -> Option<PathBuf> {
 #[allow(clippy::too_many_lines)]
 fn specs() -> Vec<Spec> {
     let mut specs = Vec::new();
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     let Some(home) = dirs::home_dir() else {
         return specs;
     };
-    let support = home.join("Library").join("Application Support");
 
     #[cfg(target_os = "macos")]
     {
+        let support = home.join("Library").join("Application Support");
         let mut push = |id, name, binary: &str, profile: PathBuf| {
             specs.push(Spec {
                 id,
