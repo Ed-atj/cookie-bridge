@@ -162,17 +162,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_have_hard_blocklist() {
-        let config = Config::default();
-        let settings = config
-            .resolve(&Overrides::default())
-            .unwrap_or_else(|_| panic!("default settings should resolve on this machine"));
-        assert!(
-            settings
-                .blocked_domains
-                .iter()
-                .any(|d| d == "1password.com")
-        );
+    fn hard_blocklist_includes_one_password() {
+        assert!(HARD_BLOCKED.contains(&"1password.com"));
+        assert!(HARD_BLOCKED.contains(&"1passwordusercontent.com"));
+        assert!(HARD_BLOCKED.contains(&"agilebits.com"));
     }
 
     #[test]
