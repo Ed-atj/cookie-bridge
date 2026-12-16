@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -402,4 +402,209 @@ fn cookie_url(cookie: &CdpCookie) -> Option<String> {
         &cookie.path
     };
     Some(format!("{scheme}://{host}{path}"))
+}
+
+/// A live page target exposed by `http://<host>:<port>/json/list`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LiveTarget {
+    pub id: String,
+    #[serde(rename = "type", default)]
+    pub kind: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(rename = "webSocketDebuggerUrl")]
+    pub web_socket_url: String,
+}
+
+/// List page targets from an already-running Chromium or Electron `DevTools` endpoint.
+///
+/// Start apps with `--remote-debugging-port=<port>` and pass
+/// `--cdp-url http://127.0.0.1:<port>`.
+pub async fn live_targets(base: &str) -> Result<Vec<LiveTarget>> {
+    let base = base.trim_end_matches('/');
+    let response = reqwest::Client::new()
+        .get(format!("{base}/json/list"))
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await
+        .with_context(|| format!("connecting to DevTools at {base}"))?;
+    if !response.status().is_success() {
+        bail!("DevTools at {base} returned {}", response.status());
+    }
+    let mut targets: Vec<LiveTarget> = response.json().await.context("parsing DevTools targets")?;
+    targets.retain(|target| target.kind == "page" && !target.web_socket_url.is_empty());
+    Ok(targets)
+}
+
+/// Pick a live target by id/title/URL substring, or by the requested domain.
+#[must_use]
+pub fn select_live_target<'a>(
+    targets: &'a [LiveTarget],
+    selector: Option<&str>,
+    domain: &str,
+) -> Option<&'a LiveTarget> {
+    if let Some(selector) = selector.map(str::trim).filter(|value| !value.is_empty()) {
+        let needle = selector.to_ascii_lowercase();
+        return targets.iter().find(|target| {
+            target.id.to_ascii_lowercase() == needle
+                || target.title.to_ascii_lowercase().contains(&needle)
+                || target.url.to_ascii_lowercase().contains(&needle)
+        });
+    }
+    if let Some(target) = targets.iter().find(|target| {
+        url::Url::parse(&target.url)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_string))
+            .is_some_and(|host| host == domain || host.ends_with(&format!(".{domain}")))
+    }) {
+        return Some(target);
+    }
+    if targets.len() == 1 {
+        let target = &targets[0];
+        let url = target.url.trim();
+        if url.is_empty()
+            || url == "about:blank"
+            || url.starts_with("chrome://newtab")
+            || url.starts_with("chrome://new-tab-page")
+        {
+            return Some(target);
+        }
+    }
+    None
+}
+
+/// Read cookies for `domain` from a live app target.
+pub async fn live_get_cookies(
+    base: &str,
+    selector: Option<&str>,
+    domain: &str,
+) -> Result<Vec<CdpCookie>> {
+    let targets = live_targets(base).await?;
+    let target = select_live_target(&targets, selector, domain).with_context(|| {
+        format!(
+            "no live target matches {domain:?}; pass --cdp-target with one of: {}",
+            target_list(&targets)
+        )
+    })?;
+    let mut cdp = Cdp::connect(&target.web_socket_url).await?;
+    cdp.command("Network.enable", json!({})).await?;
+    let urls = domain_urls(domain);
+    let response = cdp
+        .command("Network.getCookies", json!({ "urls": urls }))
+        .await?;
+    let cookies: Vec<CdpCookie> = serde_json::from_value(
+        response
+            .get("cookies")
+            .cloned()
+            .unwrap_or_else(|| Value::Array(Vec::new())),
+    )
+    .context("parsing live cookies")?;
+    Ok(cookies)
+}
+
+/// Write cookies into a live app target, such as T3 Code, Codex, Antigravity,
+/// Cursor or Windsurf launched with `--remote-debugging-port`.
+pub async fn live_set_cookies(
+    base: &str,
+    selector: Option<&str>,
+    domain: &str,
+    cookies: &[CdpCookie],
+) -> Result<ImportReport> {
+    if cookies.is_empty() {
+        bail!("no cookies to import");
+    }
+    let targets = live_targets(base).await?;
+    let target = select_live_target(&targets, selector, domain).with_context(|| {
+        format!(
+            "no live target matches {domain:?}; pass --cdp-target with one of: {}",
+            target_list(&targets)
+        )
+    })?;
+    let mut cdp = Cdp::connect(&target.web_socket_url).await?;
+    cdp.command("Network.enable", json!({})).await?;
+    let payload = cookies.iter().map(chromium_cookie).collect::<Vec<_>>();
+    cdp.command("Network.setCookies", json!({ "cookies": payload }))
+        .await?;
+    let urls = domain_urls(domain);
+    let response = cdp
+        .command("Network.getCookies", json!({ "urls": urls }))
+        .await?;
+    let present: Vec<CdpCookie> = serde_json::from_value(
+        response
+            .get("cookies")
+            .cloned()
+            .unwrap_or_else(|| Value::Array(Vec::new())),
+    )
+    .context("parsing live cookies after import")?;
+    let names: std::collections::HashSet<&str> =
+        present.iter().map(|cookie| cookie.name.as_str()).collect();
+    let missing = cookies
+        .iter()
+        .filter(|cookie| !names.contains(cookie.name.as_str()))
+        .map(|cookie| cookie.name.clone())
+        .collect::<Vec<_>>();
+    Ok(ImportReport {
+        written: cookies.len() - missing.len(),
+        missing,
+    })
+}
+
+fn domain_urls(domain: &str) -> Vec<String> {
+    vec![format!("https://{domain}/"), format!("http://{domain}/")]
+}
+
+fn target_list(targets: &[LiveTarget]) -> String {
+    targets
+        .iter()
+        .map(|target| format!("{} ({})", target.title, target.url))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::{LiveTarget, select_live_target};
+
+    fn target(id: &str, title: &str, url: &str) -> LiveTarget {
+        LiveTarget {
+            id: id.to_string(),
+            kind: "page".to_string(),
+            title: title.to_string(),
+            url: url.to_string(),
+            web_socket_url: format!("ws://localhost/devtools/page/{id}"),
+        }
+    }
+
+    #[test]
+    fn selects_by_domain_before_single_app_ui() {
+        let targets = vec![
+            target(
+                "ui",
+                "T3 Code",
+                "file:///Applications/T3%20Code.app/index.html",
+            ),
+            target("site", "GitHub", "https://github.com/"),
+        ];
+        let selected = select_live_target(&targets, None, "github.com").unwrap();
+        assert_eq!(selected.id, "site");
+        assert!(select_live_target(&targets, None, "example.com").is_none());
+    }
+
+    #[test]
+    fn selects_explicit_selector() {
+        let targets = vec![
+            target("ui", "T3 Code", "file:///index.html"),
+            target("site", "GitHub", "https://github.com/"),
+        ];
+        let selected = select_live_target(&targets, Some("T3 Code"), "github.com").unwrap();
+        assert_eq!(selected.id, "ui");
+    }
+
+    #[test]
+    fn falls_back_to_blank_browser_page() {
+        let targets = vec![target("blank", "", "about:blank")];
+        assert!(select_live_target(&targets, None, "github.com").is_some());
+    }
 }

@@ -75,6 +75,26 @@ Supported targets today are Chromium-family profiles: Chromium, Chrome, Edge,
 Brave, Vivaldi, Opera, Arc, Atlas, Comet, and Dia where their binaries support a
 headless launch. Firefox is a source, not yet a target. Safari is unsupported.
 
+## Built-in app browsers (live CDP)
+
+T3 Code, Codex, Antigravity, Cursor and Windsurf embed Chromium browsers.
+Review them and use a local debugging port:
+
+```sh
+cookie-bridge targets
+# Quit the app, then relaunch with debugging:
+open -a "T3 Code (Beta)" --args --remote-debugging-port=9222
+cookie-bridge targets --cdp-url http://127.0.0.1:9222
+cookie-bridge sync --from chrome --to cdp \
+  --target-cdp http://127.0.0.1:9222 --cdp-target github.com github.com
+```
+
+Open the built-in browser to the site first; it is selected automatically by
+host. Otherwise pass `--cdp-target` with a target id, title or URL substring.
+Read from the app with `--from cdp --source-cdp <url>`. PandaCode has no
+Chromium cookie store (WebKit/Tauri) and cannot be synced this way. Keep debug
+ports on `127.0.0.1` and quit the app when done.
+
 ## MCP
 
 ```sh
@@ -85,8 +105,10 @@ Tools:
 
 - `check_status` — Diting health, detected browsers, blocklist.
 - `list_browsers` — source/target candidates.
+- `list_targets` — built-in app browsers/partitions; with `cdp_url`, live page
+  targets.
 - `sync_cookies` — `domain` (required), optional `url`, `dry_run`, `from`, `to`,
-  `write_profile`.
+  `write_profile`, `source_cdp`, `target_cdp`, `cdp_target`.
 - `list_cookie_domains` — metadata only, no values; reveals browsing destinations.
 
 Workflow:
@@ -104,7 +126,9 @@ Workflow:
 - `Diting is not answering`: start Diting on `127.0.0.1:8089`.
 - `appears to be running`: quit the target browser and retry.
 - `no binary`: pass `--source-binary` or `--target-binary`, or use a profile path.
-- `Firefox` target error: use `--to diting` or a Chromium-family target.
+- `Firefox` target error: use `--to diting`, `--to cdp`, or a Chromium-family target.
+- `no live target matches`: open the built-in browser to the site, then run
+  `targets --cdp-url` and pass a `--cdp-target` substring.
 - `refusing <domain>: blocked by policy`: do not bypass; explain to the user.
 
 ## Configuration

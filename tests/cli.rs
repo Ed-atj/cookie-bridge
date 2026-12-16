@@ -150,6 +150,7 @@ async fn mcp_lists_tools_over_stdio() {
     assert!(line.contains("sync_cookies"), "{line}");
     assert!(line.contains("check_status"), "{line}");
     assert!(line.contains("list_browsers"), "{line}");
+    assert!(line.contains("list_targets"), "{line}");
     assert!(line.contains("list_cookie_domains"), "{line}");
 
     child.kill().await.ok();

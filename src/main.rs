@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
 use cookie_bridge::config::{Config, Overrides};
 use cookie_bridge::diting::DitingClient;
-use cookie_bridge::{browser, firefox, mcp, profile, sync};
+use cookie_bridge::{browser, cdp, embedded, firefox, mcp, profile, sync};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -38,6 +38,8 @@ enum Command {
     Config(ConfigArgs),
     /// List detected browsers and their source/target capability
     Browsers(BrowsersArgs),
+    /// Review built-in app browsers and live CDP targets
+    Targets(TargetsArgs),
 }
 
 #[derive(Debug, Args, Clone)]
@@ -92,6 +94,15 @@ struct SyncArgs {
     /// Required to confirm writing into an existing browser profile
     #[arg(long)]
     write_profile: bool,
+    /// Source `DevTools` URL for a running app, e.g. <http://127.0.0.1:9222>
+    #[arg(long)]
+    source_cdp: Option<String>,
+    /// Target `DevTools` URL for a running app, e.g. <http://127.0.0.1:9222>
+    #[arg(long)]
+    target_cdp: Option<String>,
+    /// CDP target id, title or URL substring (for built-in app browsers)
+    #[arg(long)]
+    cdp_target: Option<String>,
     #[command(flatten)]
     runtime: RuntimeArgs,
 }
@@ -110,6 +121,16 @@ struct DoctorArgs {
 
 #[derive(Debug, Args)]
 struct BrowsersArgs {
+    /// Emit JSON
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
+struct TargetsArgs {
+    /// Show live page targets at this `DevTools` URL
+    #[arg(long)]
+    cdp_url: Option<String>,
     /// Emit JSON
     #[arg(long)]
     json: bool,
@@ -168,6 +189,7 @@ async fn run() -> Result<()> {
         Command::List(args) => list_command(&args, cli.config.as_deref()),
         Command::Config(args) => config_command(&args, cli.config.as_deref()),
         Command::Browsers(args) => browsers_command(&args),
+        Command::Targets(args) => targets_command(&args).await,
     }
 }
 
@@ -192,6 +214,9 @@ async fn sync_command(args: SyncArgs, config_path: Option<&std::path::Path>) -> 
             target_profile: args.target_profile,
             target_binary: args.target_binary,
             write_profile: args.write_profile,
+            source_cdp: args.source_cdp,
+            target_cdp: args.target_cdp,
+            cdp_target: args.cdp_target,
             domains: args.domains,
             url: args.url,
             dry_run: args.dry_run,
@@ -257,6 +282,21 @@ async fn sync_command(args: SyncArgs, config_path: Option<&std::path::Path>) -> 
                     .map(|backup| format!("; backup {}", backup.display()))
                     .unwrap_or_default()
             );
+        } else if result.target.starts_with("cdp ") {
+            let verification = if result.verified {
+                "verified".to_string()
+            } else if result.missing.is_empty() {
+                "not verified".to_string()
+            } else {
+                format!("missing: {}", result.missing.join(", "))
+            };
+            println!(
+                "{}: {} cookie{} ({names})",
+                result.domain,
+                result.cookie_count,
+                plural(result.cookie_count)
+            );
+            println!("  -> {} ({verification})", result.target);
         } else if let Some(error) = result.error {
             println!("{}: {error}", result.domain);
         }
@@ -357,6 +397,57 @@ fn list_command(args: &ListArgs, config_path: Option<&std::path::Path>) -> Resul
             if domain.blocked { "blocked" } else { "" }
         );
     }
+    Ok(())
+}
+
+async fn targets_command(args: &TargetsArgs) -> Result<()> {
+    if let Some(base) = &args.cdp_url {
+        let targets = cdp::live_targets(base).await?;
+        if args.json {
+            println!("{}", serde_json::to_string_pretty(&targets)?);
+        } else if targets.is_empty() {
+            println!("no live page targets at {base}");
+        } else {
+            for target in targets {
+                println!("{}\t{}\t{}", target.id, target.title, target.url);
+            }
+        }
+        return Ok(());
+    }
+    let targets = embedded::detect();
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&targets)?);
+        return Ok(());
+    }
+    if targets.is_empty() {
+        println!("no built-in app browsers detected");
+        return Ok(());
+    }
+    for target in targets {
+        println!("{} ({})", target.app, target.id);
+        if let Some(path) = target.app_path {
+            println!("  app: {}", path.display());
+        }
+        if let Some(path) = target.data_dir {
+            println!("  data: {}", path.display());
+        }
+        if let Some(partition) = target.partition {
+            println!("  partition: {partition}");
+        }
+        if let Some(path) = target.cookie_db {
+            println!("  cookie db: {}", path.display());
+        }
+        if let Some(launch) = target.launch {
+            println!("  launch: {launch}");
+        }
+        if let Some(note) = target.note {
+            println!("  note: {note}");
+        }
+    }
+    println!();
+    println!("Live sync: launch the app with --remote-debugging-port, run");
+    println!("  cookie-bridge targets --cdp-url http://127.0.0.1:<port>");
+    println!("then pass --to cdp --target-cdp <url> --cdp-target <id|title|url>.");
     Ok(())
 }
 

@@ -29,6 +29,10 @@ these boundaries:
   Chromium does not revoke the Diting copy.
 - **Local Diting.** Diting is expected to listen on `127.0.0.1`. Exposing port
   8089 to an untrusted network is outside the supported configuration.
+- **Live CDP targets.** Built-in app browsers are written through a DevTools
+  port the user enables with `--remote-debugging-port`. Keep that port bound to
+  `127.0.0.1`; anyone who can reach it can read or change the app's session.
+  Live writes have no profile backup and depend on the app's session lifetime.
 
 ## User responsibilities
 

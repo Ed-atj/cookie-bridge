@@ -10,8 +10,10 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::browser::{self, Family};
+use crate::cdp;
 use crate::config::Settings;
 use crate::diting::DitingClient;
+use crate::embedded;
 use crate::firefox;
 use crate::profile;
 use crate::sync::{self, SyncRequest};
@@ -40,11 +42,31 @@ struct SyncCookiesArgs {
     )]
     from: Option<String>,
     #[schemars(
-        description = "Target: diting (default) or a Chromium-family browser id such as edge, brave or atlas. Browser targets require write_profile=true and a closed browser."
+        description = "Target: diting (default), cdp for a live app target, or a Chromium-family browser id such as edge, brave or atlas. Profile targets require write_profile=true and a closed browser."
     )]
     to: Option<String>,
     #[schemars(description = "Required to confirm writing into an existing browser profile.")]
     write_profile: Option<bool>,
+    #[schemars(
+        description = "Source DevTools URL for a running app (or from=cdp), e.g. http://127.0.0.1:9222."
+    )]
+    source_cdp: Option<String>,
+    #[schemars(
+        description = "Target DevTools URL for a running app (or to=cdp), e.g. http://127.0.0.1:9223."
+    )]
+    target_cdp: Option<String>,
+    #[schemars(
+        description = "Live target id, title or URL substring; call list_targets with cdp_url first."
+    )]
+    cdp_target: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct ListTargetsArgs {
+    #[schemars(
+        description = "Optional running app DevTools URL to list live page targets instead of known built-in apps."
+    )]
+    cdp_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -65,7 +87,7 @@ impl CookieBridgeServer {
     }
 
     #[tool(
-        description = "Copy cookies for one domain from one browser into a Diting session or another Chromium profile. Only the named domain and its parent-domain cookies are exported. 1Password and related domains are always blocked. Cookie values are never returned."
+        description = "Copy cookies for one domain from one browser into a Diting session, another Chromium profile, or a live CDP target (built-in app browsers such as T3 Code, Codex, Antigravity, Cursor). Only the named domain and its parent-domain cookies are exported. 1Password and related domains are always blocked. Cookie values are never returned."
     )]
     async fn sync_cookies(
         &self,
@@ -78,6 +100,9 @@ impl CookieBridgeServer {
             from: args.from,
             to: args.to,
             write_profile: args.write_profile.unwrap_or(false),
+            source_cdp: args.source_cdp,
+            target_cdp: args.target_cdp,
+            cdp_target: args.cdp_target,
             ..SyncRequest::default()
         };
         let results = sync::run(&self.settings, request)
@@ -87,7 +112,7 @@ impl CookieBridgeServer {
     }
 
     #[tool(
-        description = "Check detected browsers, source/target capabilities, the blocklist, and whether Diting is reachable. Use this before syncing cookies."
+        description = "Check detected browsers, built-in app targets, the blocklist, and whether Diting is reachable. Use this before syncing cookies."
     )]
     async fn check_status(&self) -> Result<String, ErrorData> {
         let diting = DitingClient::new(&self.settings.diting_url).map_err(mcp_error)?;
@@ -107,6 +132,24 @@ impl CookieBridgeServer {
             "security": "Cookies are bearer credentials. Only sync sites you trust this agent to drive. 1Password is always blocked. Browser targets require a closed browser and write_profile=true.",
         });
         serde_json::to_string_pretty(&payload).map_err(mcp_error)
+    }
+
+    #[tool(
+        description = "Review built-in app browsers (T3 Code, Codex, Antigravity, Cursor, Windsurf, PandaCode) and their partitions. With cdp_url, list live page targets at a running app's DevTools endpoint."
+    )]
+    async fn list_targets(
+        &self,
+        Parameters(args): Parameters<ListTargetsArgs>,
+    ) -> Result<String, ErrorData> {
+        if let Some(base) = args.cdp_url {
+            let targets = cdp::live_targets(&base).await.map_err(mcp_error)?;
+            return serde_json::to_string_pretty(&json!({
+                "cdp_url": base,
+                "targets": targets,
+            }))
+            .map_err(mcp_error);
+        }
+        serde_json::to_string_pretty(&embedded::detect()).map_err(mcp_error)
     }
 
     #[tool(
@@ -150,17 +193,17 @@ impl CookieBridgeServer {
 #[allow(clippy::unused_async_trait_impl)]
 #[tool_handler(
     name = "cookie-bridge",
-    version = "0.2.1",
-    instructions = "Move cookies for one named domain between Chromium-family browsers, Firefox-family sources, and Diting. Call check_status and list_browsers first. A browser target requires a closed profile and write_profile=true. 1Password is always blocked; never ask to sync it. Cookies are bearer credentials, so only sync sites the user explicitly names."
+    version = "0.3.0",
+    instructions = "Move cookies for one named domain between Chromium-family browsers, Firefox-family sources, Diting, and live CDP targets for built-in app browsers. Call check_status, list_browsers and list_targets first. A profile target requires a closed browser and write_profile=true. A CDP target requires the app launched with --remote-debugging-port and an explicit target selector when more than one page exists. 1Password is always blocked; never ask to sync it. Cookies are bearer credentials, so only sync sites the user explicitly names."
 )]
 impl ServerHandler for CookieBridgeServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(
             ServerCapabilities::builder().enable_tools().build(),
         )
-        .with_server_info(Implementation::new("cookie-bridge", "0.2.1"))
+        .with_server_info(Implementation::new("cookie-bridge", "0.3.0"))
         .with_instructions(
-            "Move browser logins for one named domain. Tools: check_status, list_browsers, sync_cookies, list_cookie_domains. Sources: Chromium-family and Firefox-family profiles. Targets: Diting or a closed Chromium-family profile with write_profile=true. 1Password is always blocked. Never sync a site the user did not explicitly name.",
+            "Move browser logins for one named domain. Tools: check_status, list_browsers, list_targets, sync_cookies, list_cookie_domains. Sources: Chromium-family and Firefox-family profiles, or live CDP. Targets: Diting, a closed Chromium-family profile with write_profile=true, or a live CDP app target. 1Password is always blocked. Never sync a site the user did not explicitly name.",
         )
     }
 }

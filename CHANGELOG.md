@@ -3,6 +3,24 @@
 All notable changes to this project are documented here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## [0.3.0] - 2026-12-16
+
+### Added
+
+- Live CDP source and target (`--to cdp`, `--from cdp`, `--target-cdp`,
+  `--source-cdp`, `--cdp-target`) for built-in app browsers.
+- `cookie-bridge targets` and `targets --cdp-url` to review embedded browsers
+  and live page targets.
+- Detection of T3 Code, Codex, Antigravity, Cursor, Windsurf, and PandaCode
+  built-in browser partitions.
+- MCP `list_targets` tool and CDP arguments on `sync_cookies`.
+
+### Notes
+
+- PandaCode has no Chromium cookie store (WebKit/Tauri) and is not a CDP target.
+- Live CDP targets modify the running app session directly; there is no profile
+  backup.
+
 ## [0.2.1] - 2026-12-16
 
 ### Changed

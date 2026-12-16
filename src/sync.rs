@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use url::Url;
 
-use crate::browser::{self, Browser, Family};
+use crate::browser::{self, Family};
 use crate::cdp::{self, DomainRequest, ExportOptions};
 use crate::config::Settings;
 use crate::cookie::{CdpCookie, cookie_names};
@@ -29,6 +29,9 @@ pub struct SyncRequest {
     pub target_profile: Option<PathBuf>,
     pub target_binary: Option<PathBuf>,
     pub write_profile: bool,
+    pub source_cdp: Option<String>,
+    pub target_cdp: Option<String>,
+    pub cdp_target: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -36,6 +39,7 @@ pub struct SyncRequest {
 pub enum TargetKind {
     Diting,
     Chromium,
+    Cdp,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -58,24 +62,52 @@ pub struct DomainResult {
 
 #[allow(clippy::too_many_lines)]
 pub async fn run(settings: &Settings, request: SyncRequest) -> Result<Vec<DomainResult>> {
-    let source = browser::resolve(
-        request.from.as_deref(),
-        request.source_profile.as_deref(),
-        request.source_binary.as_deref(),
-    )?;
-    if !source.can_source() {
-        bail!(
-            "{} has no readable cookie store; pass --source-profile or choose another --from",
-            source.name
-        );
-    }
+    let source_is_cdp = request
+        .from
+        .as_deref()
+        .is_some_and(|value| value.eq_ignore_ascii_case("cdp"));
+    let source_browser = if source_is_cdp {
+        None
+    } else {
+        let source = browser::resolve(
+            request.from.as_deref(),
+            request.source_profile.as_deref(),
+            request.source_binary.as_deref(),
+        )?;
+        if !source.can_source() {
+            bail!(
+                "{} has no readable cookie store; pass --source-profile or choose another --from",
+                source.name
+            );
+        }
+        Some(source)
+    };
+    let source_name = if let Some(source) = &source_browser {
+        source.name.clone()
+    } else {
+        format!(
+            "cdp {}",
+            request
+                .source_cdp
+                .as_deref()
+                .context("--source-cdp is required with --from cdp")?
+        )
+    };
 
     let to = request.to.as_deref().unwrap_or("diting").trim();
     let (target_kind, target_browser) = if to.eq_ignore_ascii_case("diting") {
         if request.write_profile {
-            bail!("--write-profile only applies to a browser target");
+            bail!("--write-profile only applies to a browser profile target");
         }
         (TargetKind::Diting, None)
+    } else if to.eq_ignore_ascii_case("cdp") {
+        if request.write_profile {
+            bail!("--write-profile is not used with a live CDP target");
+        }
+        if request.target_cdp.is_none() {
+            bail!("--target-cdp is required with --to cdp");
+        }
+        (TargetKind::Cdp, None)
     } else {
         let target = browser::resolve(
             Some(to),
@@ -84,7 +116,7 @@ pub async fn run(settings: &Settings, request: SyncRequest) -> Result<Vec<Domain
         )?;
         if target.family != Family::Chromium {
             bail!(
-                "writing into {} is not implemented; use --to diting or export to JSON",
+                "writing into {} is not implemented; use --to diting or --to cdp",
                 target.name
             );
         }
@@ -126,35 +158,53 @@ pub async fn run(settings: &Settings, request: SyncRequest) -> Result<Vec<Domain
         });
     }
 
-    let by_domain = match source.family {
-        Family::Chromium => {
-            let chromium = source
-                .binary
-                .as_deref()
-                .context("source Chromium browser has no binary; pass --source-binary")?;
-            let profile = source
-                .profile
-                .as_deref()
-                .context("source Chromium browser has no profile")?;
-            cdp::export(
-                &ExportOptions {
-                    chromium,
-                    profile,
-                    blocked: &settings.blocked_domains,
-                    wait_ms: settings.navigation_wait_ms,
-                    timeout: Duration::from_secs(settings.chromium_timeout_secs),
-                },
-                &landing,
-            )
-            .await?
-            .by_domain
+    let by_domain = if source_is_cdp {
+        let base = request
+            .source_cdp
+            .as_deref()
+            .context("--source-cdp is required with --from cdp")?;
+        let mut map = std::collections::HashMap::new();
+        for domain in &domains {
+            let cookies =
+                cdp::live_get_cookies(base, request.cdp_target.as_deref(), domain).await?;
+            map.insert(
+                domain.clone(),
+                crate::cookie::select_cookies(cookies, domain, &settings.blocked_domains),
+            );
         }
-        Family::Firefox => {
-            let profile = source
-                .profile
-                .as_deref()
-                .context("source Firefox browser has no profile")?;
-            firefox::read_cookies(profile, &domains, &settings.blocked_domains)?
+        map
+    } else {
+        let source = source_browser.as_ref().expect("resolved above");
+        match source.family {
+            Family::Chromium => {
+                let chromium = source
+                    .binary
+                    .as_deref()
+                    .context("source Chromium browser has no binary; pass --source-binary")?;
+                let profile = source
+                    .profile
+                    .as_deref()
+                    .context("source Chromium browser has no profile")?;
+                cdp::export(
+                    &ExportOptions {
+                        chromium,
+                        profile,
+                        blocked: &settings.blocked_domains,
+                        wait_ms: settings.navigation_wait_ms,
+                        timeout: Duration::from_secs(settings.chromium_timeout_secs),
+                    },
+                    &landing,
+                )
+                .await?
+                .by_domain
+            }
+            Family::Firefox => {
+                let profile = source
+                    .profile
+                    .as_deref()
+                    .context("source Firefox browser has no profile")?;
+                firefox::read_cookies(profile, &domains, &settings.blocked_domains)?
+            }
         }
     };
 
@@ -166,7 +216,7 @@ pub async fn run(settings: &Settings, request: SyncRequest) -> Result<Vec<Domain
                 let cookies = by_domain.get(&request.domain).cloned().unwrap_or_default();
                 DomainResult {
                     domain: request.domain,
-                    source: source.name.clone(),
+                    source: source_name.clone(),
                     target: to.to_string(),
                     landing_url: request.landing_url,
                     cookie_count: cookies.len(),
@@ -192,7 +242,7 @@ pub async fn run(settings: &Settings, request: SyncRequest) -> Result<Vec<Domain
             let mut results = Vec::with_capacity(landing.len());
             for request in &landing {
                 let cookies = by_domain.get(&request.domain).cloned().unwrap_or_default();
-                let mut result = base_result(&source, "diting", request, &cookies, dry_run);
+                let mut result = base_result(&source_name, "diting", request, &cookies, dry_run);
                 if cookies.is_empty() {
                     result.error = Some("no cookies found for this domain".to_string());
                     results.push(result);
@@ -211,6 +261,43 @@ pub async fn run(settings: &Settings, request: SyncRequest) -> Result<Vec<Domain
                 results.push(result);
             }
             Ok(results)
+        }
+        TargetKind::Cdp => {
+            let base = request
+                .target_cdp
+                .as_deref()
+                .context("--target-cdp is required with --to cdp")?;
+            let domain = landing
+                .first()
+                .map(|request| request.domain.as_str())
+                .unwrap_or_default();
+            let mut all = Vec::new();
+            for request in &landing {
+                if let Some(cookies) = by_domain.get(&request.domain) {
+                    all.extend(cookies.iter().cloned());
+                }
+            }
+            if all.is_empty() {
+                bail!("no cookies found for the requested domains");
+            }
+            let written =
+                cdp::live_set_cookies(base, request.cdp_target.as_deref(), domain, &all).await?;
+            Ok(landing
+                .into_iter()
+                .map(|request| {
+                    let cookies = by_domain.get(&request.domain).cloned().unwrap_or_default();
+                    let mut result = base_result(
+                        &source_name,
+                        &format!("cdp {base}"),
+                        &request,
+                        &cookies,
+                        dry_run,
+                    );
+                    result.verified = written.missing.is_empty();
+                    result.missing.clone_from(&written.missing);
+                    result
+                })
+                .collect())
         }
         TargetKind::Chromium => {
             let target = target_browser.expect("resolved above");
@@ -234,7 +321,7 @@ pub async fn run(settings: &Settings, request: SyncRequest) -> Result<Vec<Domain
                 .map(|request| {
                     let cookies = by_domain.get(&request.domain).cloned().unwrap_or_default();
                     let mut result =
-                        base_result(&source, &target.name, &request, &cookies, dry_run);
+                        base_result(&source_name, &target.name, &request, &cookies, dry_run);
                     result.backup = Some(written.backup.clone());
                     result.profile_written = true;
                     result.verified = written.missing.is_empty();
@@ -247,7 +334,7 @@ pub async fn run(settings: &Settings, request: SyncRequest) -> Result<Vec<Domain
 }
 
 fn base_result(
-    source: &Browser,
+    source: &str,
     target: &str,
     request: &DomainRequest,
     cookies: &[CdpCookie],
@@ -255,7 +342,7 @@ fn base_result(
 ) -> DomainResult {
     DomainResult {
         domain: request.domain.clone(),
-        source: source.name.clone(),
+        source: source.to_string(),
         target: target.to_string(),
         landing_url: request.landing_url.clone(),
         cookie_count: cookies.len(),

@@ -24,6 +24,8 @@ source browser; the target gets a scoped, temporary or backed-up copy.
 | Firefox | Firefox, Zen, LibreWolf, Waterfox, Mullvad Browser | Yes | Not yet |
 | WebKit | Safari, Orion | Not yet | No |
 | Agent engine | Diting | Yes | Yes |
+| Embedded / Electron | T3 Code, Codex, Antigravity, Cursor, Windsurf (built-in browsers) | Yes, via live CDP | Yes, via live CDP |
+| Embedded / WebKit | PandaCode | No Chromium cookie store detected | No |
 | Custom | Any standard Chromium profile | Yes | Yes, with `--target-profile` |
 
 Most AI browsers are Chromium-based. Arc, Atlas, Comet and Dia are auto-detected
@@ -102,6 +104,36 @@ id or profile path.
 
 For custom profiles:
 
+### Built-in app browsers
+
+Embedded browsers in Electron/VS Code-style apps (T3 Code, Codex, Antigravity,
+Cursor, Windsurf) use Chromium partitions rather than normal profiles. The
+reliable path is a live DevTools endpoint:
+
+```sh
+# 1. Review detected built-in apps and their browser partitions
+cookie-bridge targets
+
+# 2. Quit the app, then relaunch it with a local debugging port
+open -a "T3 Code (Beta)" --args --remote-debugging-port=9222
+
+# 3. See the page targets; open the built-in browser to the site first
+cookie-bridge targets --cdp-url http://127.0.0.1:9222
+
+# 4. Inject cookies from Chrome into the built-in browser page
+cookie-bridge sync --from chrome --to cdp \
+  --target-cdp http://127.0.0.1:9222 --cdp-target github.com github.com
+```
+
+`--cdp-target` accepts a target id, title or URL substring. If the built-in
+browser is already showing the site, it is selected automatically. Ports are
+examples; use any free local port. Read from a built-in browser with
+`--from cdp --source-cdp <url>`.
+
+PandaCode currently has no Chromium cookie store (WebKit/Tauri), so CDP cookie
+sync is unavailable there. Keep debugging ports bound to `127.0.0.1` and close
+the app when finished.
+
 ```sh
 cookie-bridge sync \
   --from /path/to/source/Default \
@@ -155,7 +187,8 @@ Tools:
 |---|---|
 | `check_status` | Diting health, detected browsers, blocklist |
 | `list_browsers` | Installed source/target candidates |
-| `sync_cookies` | `domain`, optional `from`, `to`, `write_profile`, `dry_run` |
+| `list_targets` | Built-in app browsers and partitions; with `cdp_url`, live page targets |
+| `sync_cookies` | `domain`, optional `from`, `to`, `write_profile`, `source_cdp`, `target_cdp`, `cdp_target`, `dry_run` |
 | `list_cookie_domains` | Domain/count metadata, no values |
 
 The MCP server never writes a profile unless `write_profile: true` is passed, and
@@ -189,6 +222,14 @@ in plaintext.
 Creates a session with the cookies injected before navigation, then verifies the
 cookie names through Diting's metadata route.
 
+### Built-in app target (live CDP)
+
+Connects to the app's DevTools endpoint, selects the embedded browser page
+target by id/title/URL substring (or matching site host), and writes cookies
+with `Network.setCookies`. Reads use `Network.getCookies`. There is no profile
+backup because the live app session is modified directly; cookies disappear if
+the app clears its session.
+
 ## Configuration
 
 Default path:
@@ -215,9 +256,13 @@ The hard blocklist cannot be disabled. Extra blocked domains are additive.
 
 - Safari's `Cookies.binarycookies` + Keychain format is not supported yet.
 - Firefox profile writes are not implemented yet; Firefox is a source.
-- Live browser-to-browser writes are not supported. Close the target browser.
+- Built-in app browsers require relaunching the app with
+  `--remote-debugging-port`; the app must expose a CDP page target for the
+  embedded browser.
+- A running app may be single-instance. Quit it before relaunching with
+  debugging enabled.
 - Headless support varies by AI browser. If a target cannot launch headlessly,
-  use a Chromium profile or the Diting target.
+  use a Chromium profile, a live CDP target, or the Diting target.
 - Cookie values are snapshots; logging out of the source does not revoke the
   target copy.
 

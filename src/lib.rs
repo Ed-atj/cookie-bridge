@@ -9,6 +9,7 @@ pub mod config;
 pub mod cookie;
 pub mod diting;
 pub mod domain;
+pub mod embedded;
 pub mod firefox;
 pub mod mcp;
 pub mod paths;
