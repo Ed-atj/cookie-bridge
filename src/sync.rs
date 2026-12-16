@@ -140,6 +140,11 @@ fn landing_url(domain: &str, override_url: Option<&str>) -> Result<String> {
         if !matches!(parsed.scheme(), "http" | "https") {
             bail!("--url must be http or https");
         }
+        let host = parsed.host_str().context("--url has no host")?;
+        let host = normalize_domain(host).context("--url has an invalid host")?;
+        if host != domain && !host.ends_with(&format!(".{domain}")) {
+            bail!("--url host {host} does not match domain {domain}");
+        }
         return Ok(url.to_string());
     }
     if domain.parse::<Ipv4Addr>().is_ok() {
@@ -164,5 +169,12 @@ mod tests {
     #[test]
     fn landing_rejects_non_http() {
         assert!(landing_url("example.com", Some("ftp://example.com")).is_err());
+    }
+
+    #[test]
+    fn landing_host_must_match_domain() {
+        assert!(landing_url("github.com", Some("https://evil.example/")).is_err());
+        assert!(landing_url("github.com", Some("https://api.github.com/")).is_ok());
+        assert!(landing_url("api.github.com", Some("https://github.com/")).is_err());
     }
 }
