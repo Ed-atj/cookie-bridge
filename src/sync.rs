@@ -1,32 +1,54 @@
-//! Orchestration: export cookies, then create one Diting session per domain.
+//! Orchestration: select source and target, extract cookies, and sync.
 
 use std::net::Ipv4Addr;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use url::Url;
 
+use crate::browser::{self, Browser, Family};
 use crate::cdp::{self, DomainRequest, ExportOptions};
 use crate::config::Settings;
-use crate::cookie::cookie_names;
+use crate::cookie::{CdpCookie, cookie_names};
 use crate::diting::DitingClient;
 use crate::domain::{is_blocked, normalize_domain};
+use crate::firefox;
+use crate::target_chromium;
 
 #[derive(Debug, Clone, Default)]
 pub struct SyncRequest {
+    pub from: Option<String>,
+    pub to: Option<String>,
     pub domains: Vec<String>,
     pub url: Option<String>,
     pub dry_run: bool,
+    pub source_profile: Option<PathBuf>,
+    pub source_binary: Option<PathBuf>,
+    pub target_profile: Option<PathBuf>,
+    pub target_binary: Option<PathBuf>,
+    pub write_profile: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TargetKind {
+    Diting,
+    Chromium,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DomainResult {
     pub domain: String,
+    pub source: String,
+    pub target: String,
     pub landing_url: String,
     pub cookie_count: usize,
     pub cookie_names: Vec<String>,
     pub session_id: Option<String>,
+    pub backup: Option<PathBuf>,
+    pub profile_written: bool,
     pub verified: bool,
     pub missing: Vec<String>,
     pub dry_run: bool,
@@ -34,7 +56,47 @@ pub struct DomainResult {
     pub error: Option<String>,
 }
 
+#[allow(clippy::too_many_lines)]
 pub async fn run(settings: &Settings, request: SyncRequest) -> Result<Vec<DomainResult>> {
+    let source = browser::resolve(
+        request.from.as_deref(),
+        request.source_profile.as_deref(),
+        request.source_binary.as_deref(),
+    )?;
+    if !source.can_source() {
+        bail!(
+            "{} has no readable cookie store; pass --source-profile or choose another --from",
+            source.name
+        );
+    }
+
+    let to = request.to.as_deref().unwrap_or("diting").trim();
+    let (target_kind, target_browser) = if to.eq_ignore_ascii_case("diting") {
+        if request.write_profile {
+            bail!("--write-profile only applies to a browser target");
+        }
+        (TargetKind::Diting, None)
+    } else {
+        let target = browser::resolve(
+            Some(to),
+            request.target_profile.as_deref(),
+            request.target_binary.as_deref(),
+        )?;
+        if target.family != Family::Chromium {
+            bail!(
+                "writing into {} is not implemented; use --to diting or export to JSON",
+                target.name
+            );
+        }
+        if !request.write_profile {
+            bail!(
+                "refusing to modify {} without --write-profile; close the browser first and re-run",
+                target.name
+            );
+        }
+        (TargetKind::Chromium, Some(target))
+    };
+
     let mut domains = Vec::new();
     for input in &request.domains {
         let domain =
@@ -58,80 +120,154 @@ pub async fn run(settings: &Settings, request: SyncRequest) -> Result<Vec<Domain
 
     let mut landing = Vec::with_capacity(domains.len());
     for domain in &domains {
-        let url = landing_url(domain, request.url.as_deref())?;
         landing.push(DomainRequest {
             domain: domain.clone(),
-            landing_url: url,
+            landing_url: landing_url(domain, request.url.as_deref())?,
         });
     }
 
-    let exported = cdp::export(
-        &ExportOptions {
-            chromium: &settings.chromium,
-            profile: &settings.profile,
-            blocked: &settings.blocked_domains,
-            wait_ms: settings.navigation_wait_ms,
-            timeout: Duration::from_secs(settings.chromium_timeout_secs),
-        },
-        &landing,
-    )
-    .await?;
-
-    let client = DitingClient::new(&settings.diting_url)?;
-    let health = if request.dry_run {
-        None
-    } else {
-        Some(client.health().await.context(
-            "Diting is not running or not reachable; start it with `DITING_BIND=127.0.0.1:8089 diting`",
-        )?)
+    let by_domain = match source.family {
+        Family::Chromium => {
+            let chromium = source
+                .binary
+                .as_deref()
+                .context("source Chromium browser has no binary; pass --source-binary")?;
+            let profile = source
+                .profile
+                .as_deref()
+                .context("source Chromium browser has no profile")?;
+            cdp::export(
+                &ExportOptions {
+                    chromium,
+                    profile,
+                    blocked: &settings.blocked_domains,
+                    wait_ms: settings.navigation_wait_ms,
+                    timeout: Duration::from_secs(settings.chromium_timeout_secs),
+                },
+                &landing,
+            )
+            .await?
+            .by_domain
+        }
+        Family::Firefox => {
+            let profile = source
+                .profile
+                .as_deref()
+                .context("source Firefox browser has no profile")?;
+            firefox::read_cookies(profile, &domains, &settings.blocked_domains)?
+        }
     };
-    if let Some(health) = &health {
-        tracing::debug!(status = %health.status, "Diting is ready");
-    }
 
     let dry_run = request.dry_run;
-    let mut results = Vec::with_capacity(domains.len());
-    for request in &landing {
-        let cookies = exported
-            .by_domain
-            .get(&request.domain)
-            .cloned()
-            .unwrap_or_default();
-        let mut result = DomainResult {
-            domain: request.domain.clone(),
-            landing_url: request.landing_url.clone(),
-            cookie_count: cookies.len(),
-            cookie_names: cookie_names(&cookies),
-            session_id: None,
-            verified: false,
-            missing: Vec::new(),
-            dry_run,
-            error: None,
-        };
-        if dry_run {
-            results.push(result);
-            continue;
-        }
-        if cookies.is_empty() {
-            result.error = Some("no cookies found for this domain".to_string());
-            results.push(result);
-            continue;
-        }
-        match client.create_session(&request.landing_url, &cookies).await {
-            Ok(outcome) => {
-                result.session_id = Some(outcome.session_id);
-                result.verified =
-                    outcome.missing.is_empty() && outcome.verified_count == outcome.cookie_count;
-                result.missing = outcome.missing;
-                result.cookie_count = outcome.cookie_count;
-            }
-            Err(error) => {
-                result.error = Some(format!("{error:#}"));
-            }
-        }
-        results.push(result);
+    if dry_run {
+        return Ok(landing
+            .into_iter()
+            .map(|request| {
+                let cookies = by_domain.get(&request.domain).cloned().unwrap_or_default();
+                DomainResult {
+                    domain: request.domain,
+                    source: source.name.clone(),
+                    target: to.to_string(),
+                    landing_url: request.landing_url,
+                    cookie_count: cookies.len(),
+                    cookie_names: cookie_names(&cookies),
+                    session_id: None,
+                    backup: None,
+                    profile_written: false,
+                    verified: false,
+                    missing: Vec::new(),
+                    dry_run,
+                    error: None,
+                }
+            })
+            .collect());
     }
-    Ok(results)
+
+    match target_kind {
+        TargetKind::Diting => {
+            let client = DitingClient::new(&settings.diting_url)?;
+            client.health().await.context(
+                "Diting is not running or not reachable; start it with `DITING_BIND=127.0.0.1:8089 diting`",
+            )?;
+            let mut results = Vec::with_capacity(landing.len());
+            for request in &landing {
+                let cookies = by_domain.get(&request.domain).cloned().unwrap_or_default();
+                let mut result = base_result(&source, "diting", request, &cookies, dry_run);
+                if cookies.is_empty() {
+                    result.error = Some("no cookies found for this domain".to_string());
+                    results.push(result);
+                    continue;
+                }
+                match client.create_session(&request.landing_url, &cookies).await {
+                    Ok(outcome) => {
+                        result.session_id = Some(outcome.session_id);
+                        result.verified = outcome.missing.is_empty()
+                            && outcome.verified_count == outcome.cookie_count;
+                        result.missing = outcome.missing;
+                        result.cookie_count = outcome.cookie_count;
+                    }
+                    Err(error) => result.error = Some(format!("{error:#}")),
+                }
+                results.push(result);
+            }
+            Ok(results)
+        }
+        TargetKind::Chromium => {
+            let target = target_browser.expect("resolved above");
+            let mut all = Vec::new();
+            for request in &landing {
+                if let Some(cookies) = by_domain.get(&request.domain) {
+                    all.extend(cookies.iter().cloned());
+                }
+            }
+            if all.is_empty() {
+                bail!("no cookies found for the requested domains");
+            }
+            let written = target_chromium::write_profile(
+                &target,
+                &all,
+                Duration::from_secs(settings.chromium_timeout_secs),
+            )
+            .await?;
+            Ok(landing
+                .into_iter()
+                .map(|request| {
+                    let cookies = by_domain.get(&request.domain).cloned().unwrap_or_default();
+                    let mut result =
+                        base_result(&source, &target.name, &request, &cookies, dry_run);
+                    result.backup = Some(written.backup.clone());
+                    result.profile_written = true;
+                    result.verified = written.missing.is_empty();
+                    result.missing.clone_from(&written.missing);
+                    result
+                })
+                .collect())
+        }
+    }
+}
+
+fn base_result(
+    source: &Browser,
+    target: &str,
+    request: &DomainRequest,
+    cookies: &[CdpCookie],
+    dry_run: bool,
+) -> DomainResult {
+    DomainResult {
+        domain: request.domain.clone(),
+        source: source.name.clone(),
+        target: target.to_string(),
+        landing_url: request.landing_url.clone(),
+        cookie_count: cookies.len(),
+        cookie_names: cookie_names(cookies),
+        session_id: None,
+        backup: None,
+        profile_written: false,
+        verified: false,
+        missing: Vec::new(),
+        dry_run,
+        error: None,
+    }
 }
 
 fn landing_url(domain: &str, override_url: Option<&str>) -> Result<String> {

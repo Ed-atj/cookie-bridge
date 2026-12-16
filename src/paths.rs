@@ -21,7 +21,7 @@ pub fn default_config_path() -> PathBuf {
     dirs::config_dir()
         .or_else(dirs::home_dir)
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("diting-cookie-sync")
+        .join("cookie-bridge")
         .join("config.toml")
 }
 

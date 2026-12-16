@@ -12,7 +12,7 @@ personal data.
 
 ## Threat model
 
-`diting-cookie-sync` handles browser session cookies. It is designed around
+`cookie-bridge` handles browser session cookies. It is designed around
 these boundaries:
 
 - **Only named domains.** There is no bulk export. The CLI requires at least one

@@ -98,8 +98,8 @@ jobs:
               key, value = line.split(":", 1)
               fields[key.strip()] = value.strip().strip('"').strip("'")
 
-          if fields.get("name") != "diting-cookie-sync":
-              sys.exit("frontmatter name must be diting-cookie-sync, got %r" % fields.get("name"))
+          if fields.get("name") != "cookie-bridge":
+              sys.exit("frontmatter name must be cookie-bridge, got %r" % fields.get("name"))
           if not fields.get("description"):
               sys.exit("frontmatter description is empty")
 

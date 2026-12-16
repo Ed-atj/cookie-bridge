@@ -1,29 +1,24 @@
-//! CLI entry point for diting-cookie-sync.
+//! CLI entry point for cookie-bridge.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
-use diting_cookie_sync::config::{Config, Overrides};
-use diting_cookie_sync::diting::DitingClient;
-use diting_cookie_sync::{mcp, paths, profile, sync};
+use cookie_bridge::config::{Config, Overrides};
+use cookie_bridge::diting::DitingClient;
+use cookie_bridge::{browser, firefox, mcp, profile, sync};
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "diting-cookie-sync",
+    name = "cookie-bridge",
     version,
     about = "Copy selected Chromium cookies into Diting sessions",
     long_about = "Copy selected Chromium cookies into a fresh Diting session. Cookies are decrypted by a temporary headless Chromium and never printed. 1Password is always blocked."
 )]
 struct Cli {
     /// Path to config.toml (default: platform config directory)
-    #[arg(
-        long,
-        global = true,
-        env = "DITING_COOKIE_SYNC_CONFIG",
-        value_name = "PATH"
-    )]
+    #[arg(long, global = true, env = "COOKIE_BRIDGE_CONFIG", value_name = "PATH")]
     config: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
@@ -41,15 +36,17 @@ enum Command {
     List(ListArgs),
     /// Print or initialise config.toml
     Config(ConfigArgs),
+    /// List detected browsers and their source/target capability
+    Browsers(BrowsersArgs),
 }
 
 #[derive(Debug, Args, Clone)]
 struct RuntimeArgs {
-    /// Chromium profile directory (usually .../Default)
-    #[arg(long)]
+    /// Source profile directory (usually .../Default)
+    #[arg(long, alias = "source-profile")]
     profile: Option<PathBuf>,
-    /// Chromium binary used for the temporary headless run
-    #[arg(long)]
+    /// Source browser binary (Chromium-family sources)
+    #[arg(long, alias = "source-binary")]
     chromium: Option<PathBuf>,
     /// Diting base URL
     #[arg(long)]
@@ -80,6 +77,21 @@ struct SyncArgs {
     /// Emit JSON instead of a human-readable summary
     #[arg(long)]
     json: bool,
+    /// Source browser id or profile path (default: first detected)
+    #[arg(long)]
+    from: Option<String>,
+    /// Target: diting (default) or a Chromium-family browser id/profile
+    #[arg(long)]
+    to: Option<String>,
+    /// Target profile directory (for a browser target)
+    #[arg(long)]
+    target_profile: Option<PathBuf>,
+    /// Target browser binary
+    #[arg(long)]
+    target_binary: Option<PathBuf>,
+    /// Required to confirm writing into an existing browser profile
+    #[arg(long)]
+    write_profile: bool,
     #[command(flatten)]
     runtime: RuntimeArgs,
 }
@@ -97,7 +109,17 @@ struct DoctorArgs {
 }
 
 #[derive(Debug, Args)]
+struct BrowsersArgs {
+    /// Emit JSON
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
 struct ListArgs {
+    /// Source browser id or profile path
+    #[arg(long)]
+    from: Option<String>,
     /// Include blocked domains in the output
     #[arg(long)]
     include_blocked: bool,
@@ -145,13 +167,14 @@ async fn run() -> Result<()> {
         Command::Doctor(args) => doctor_command(args, cli.config.as_deref()).await,
         Command::List(args) => list_command(&args, cli.config.as_deref()),
         Command::Config(args) => config_command(&args, cli.config.as_deref()),
+        Command::Browsers(args) => browsers_command(&args),
     }
 }
 
 fn load_settings(
     config_path: Option<&std::path::Path>,
     runtime: &RuntimeArgs,
-) -> Result<(Config, diting_cookie_sync::config::Settings)> {
+) -> Result<(Config, cookie_bridge::config::Settings)> {
     let loaded = Config::load(config_path)?;
     let settings = loaded.config.resolve(&runtime.overrides())?;
     Ok((loaded.config, settings))
@@ -162,6 +185,13 @@ async fn sync_command(args: SyncArgs, config_path: Option<&std::path::Path>) -> 
     let results = sync::run(
         &settings,
         sync::SyncRequest {
+            from: args.from,
+            to: args.to,
+            source_profile: args.runtime.profile,
+            source_binary: args.runtime.chromium,
+            target_profile: args.target_profile,
+            target_binary: args.target_binary,
+            write_profile: args.write_profile,
             domains: args.domains,
             url: args.url,
             dry_run: args.dry_run,
@@ -210,6 +240,23 @@ async fn sync_command(args: SyncArgs, config_path: Option<&std::path::Path>) -> 
                 "  -> Diting session {session} for {} ({verification})",
                 result.landing_url
             );
+        } else if result.profile_written {
+            println!(
+                "{}: {} cookie{} ({names})",
+                result.domain,
+                result.cookie_count,
+                plural(result.cookie_count)
+            );
+            println!(
+                "  -> {} ({} written{})",
+                result.target,
+                result.cookie_count,
+                result
+                    .backup
+                    .as_ref()
+                    .map(|backup| format!("; backup {}", backup.display()))
+                    .unwrap_or_default()
+            );
         } else if let Some(error) = result.error {
             println!("{}: {error}", result.domain);
         }
@@ -224,8 +271,7 @@ async fn mcp_command(args: McpArgs, config_path: Option<&std::path::Path>) -> Re
 
 async fn doctor_command(args: DoctorArgs, config_path: Option<&std::path::Path>) -> Result<()> {
     let loaded = Config::load(config_path)?;
-    let settings = loaded.config.resolve(&args.runtime.overrides());
-
+    let settings = loaded.config.resolve(&args.runtime.overrides())?;
     println!("config: {}", loaded.path.display());
     println!(
         "config file: {}",
@@ -235,32 +281,37 @@ async fn doctor_command(args: DoctorArgs, config_path: Option<&std::path::Path>)
             "not present (using defaults)"
         }
     );
-    match &settings {
-        Ok(settings) => {
-            println!("chromium: {}", settings.chromium.display());
-            println!("profile: {}", settings.profile.display());
-            if let Some(db) = paths::cookie_db(&settings.profile) {
-                println!("cookie db: {}", db.display());
-            }
-            println!("diting url: {}", settings.diting_url);
-            println!("blocked domains: {}", settings.blocked_domains.join(", "));
-            let diting = DitingClient::new(&settings.diting_url)?;
-            match diting.health().await {
-                Ok(health) => {
-                    println!(
-                        "diting: {} ({})",
-                        health.status,
-                        health.version.as_deref().unwrap_or("unknown version")
-                    );
-                }
-                Err(error) => println!("diting: unreachable ({error:#})"),
-            }
-        }
-        Err(error) => {
-            println!("settings: error ({error:#})");
+    println!("diting url: {}", settings.diting_url);
+    println!("blocked domains: {}", settings.blocked_domains.join(", "));
+    let diting = DitingClient::new(&settings.diting_url)?;
+    match diting.health().await {
+        Ok(health) => println!(
+            "diting: {} ({})",
+            health.status,
+            health.version.as_deref().unwrap_or("unknown version")
+        ),
+        Err(error) => println!("diting: unreachable ({error:#})"),
+    }
+    let browsers = browser::detect_all();
+    if browsers.is_empty() {
+        println!("browsers: none detected; pass --from or --source-profile");
+    } else {
+        println!("browsers:");
+        for item in browsers {
             println!(
-                "hint: pass --profile and --chromium, or edit {}",
-                loaded.path.display()
+                "  {:<12} {:<9} source={:<3} target={:<3} {}",
+                item.id,
+                if item.family == browser::Family::Chromium {
+                    "chromium"
+                } else {
+                    "firefox"
+                },
+                if item.can_source() { "yes" } else { "no" },
+                if item.can_target() { "yes" } else { "no" },
+                item.profile.as_deref().map_or_else(
+                    || item.name.clone(),
+                    |path| format!("{} ({})", item.name, path.display())
+                )
             );
         }
     }
@@ -269,7 +320,21 @@ async fn doctor_command(args: DoctorArgs, config_path: Option<&std::path::Path>)
 
 fn list_command(args: &ListArgs, config_path: Option<&std::path::Path>) -> Result<()> {
     let (_, settings) = load_settings(config_path, &args.runtime)?;
-    let domains = profile::list_domains(&settings.profile, &settings.blocked_domains)?;
+    let source = browser::resolve(
+        args.from.as_deref(),
+        args.runtime.profile.as_deref(),
+        args.runtime.chromium.as_deref(),
+    )?;
+    let profile_path = source
+        .profile
+        .as_deref()
+        .context("source browser has no profile")?;
+    let domains = match source.family {
+        browser::Family::Chromium => {
+            profile::list_domains(profile_path, &settings.blocked_domains)?
+        }
+        browser::Family::Firefox => firefox::list_domains(profile_path, &settings.blocked_domains)?,
+    };
     let domains: Vec<_> = domains
         .into_iter()
         .filter(|domain| args.include_blocked || !domain.blocked)
@@ -279,9 +344,10 @@ fn list_command(args: &ListArgs, config_path: Option<&std::path::Path>) -> Resul
         return Ok(());
     }
     if domains.is_empty() {
-        println!("no cookie domains found in {}", settings.profile.display());
+        println!("no cookie domains found for {}", source.name);
         return Ok(());
     }
+    println!("source: {}", source.name);
     println!("{:<40} {:>6}  STATUS", "DOMAIN", "COOKIES");
     for domain in domains {
         println!(
@@ -290,6 +356,35 @@ fn list_command(args: &ListArgs, config_path: Option<&std::path::Path>) -> Resul
             domain.count,
             if domain.blocked { "blocked" } else { "" }
         );
+    }
+    Ok(())
+}
+
+fn browsers_command(args: &BrowsersArgs) -> Result<()> {
+    let browsers = browser::detect_all();
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&browsers)?);
+        return Ok(());
+    }
+    if browsers.is_empty() {
+        println!("no browsers detected");
+        return Ok(());
+    }
+    for item in browsers {
+        println!(
+            "{} ({}) family={:?} source={} target={}",
+            item.name,
+            item.id,
+            item.family,
+            item.can_source(),
+            item.can_target()
+        );
+        if let Some(profile) = item.profile {
+            println!("  profile: {}", profile.display());
+        }
+        if let Some(binary) = item.binary {
+            println!("  binary:  {}", binary.display());
+        }
     }
     Ok(())
 }

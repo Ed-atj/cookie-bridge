@@ -3,6 +3,28 @@
 All notable changes to this project are documented here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## [0.2.0] - 2026-12-16
+
+### Added
+
+- Multi-browser source support: Chromium-family profiles and Firefox-family
+  `cookies.sqlite` profiles.
+- Browser discovery via `cookie-bridge browsers` and auto-detection for
+  Chromium, Chrome, Edge, Brave, Vivaldi, Opera, Arc, Atlas, Comet, Dia, Firefox,
+  Zen, LibreWolf, Waterfox, and Mullvad Browser.
+- Chromium profile targets, with a closed-browser check, timestamped cookie
+  database backup, headless CDP import, and a verified write-back.
+- Diting remains the default target.
+- MCP `list_browsers` tool and `from`/`to`/`write_profile` arguments.
+
+### Changed
+
+- Renamed the project and binary from `diting-cookie-sync` to `cookie-bridge`.
+- Config directory is now `cookie-bridge`; the legacy config environment
+  variable is still accepted.
+- Chromium cookie import closes the browser gracefully before copying the
+  database back.
+
 ## [0.1.1] - 2026-12-16
 
 ### Fixed

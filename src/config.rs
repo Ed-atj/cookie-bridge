@@ -65,10 +65,11 @@ pub struct Loaded {
 }
 
 impl Config {
-    /// Load config from `--config`, `DITING_COOKIE_SYNC_CONFIG`, or the default path.
+    /// Load config from `--config`, `COOKIE_BRIDGE_CONFIG`, or the default path.
     pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
         let path = explicit
             .map(paths::expand_tilde)
+            .or_else(|| std::env::var_os("COOKIE_BRIDGE_CONFIG").map(PathBuf::from))
             .or_else(|| std::env::var_os("DITING_COOKIE_SYNC_CONFIG").map(PathBuf::from))
             .unwrap_or_else(paths::default_config_path);
         let existed = path.is_file();
@@ -112,18 +113,22 @@ impl Config {
     /// Resolve CLI overrides, config values, and platform detection into one
     /// settings object.
     pub fn resolve(&self, overrides: &Overrides) -> Result<Settings> {
-        let profile = paths::find_profile(
-            overrides
-                .profile
-                .as_deref()
-                .or(self.chromium_profile.as_deref()),
-        )?;
-        let chromium = paths::find_binary(
-            overrides
-                .chromium
-                .as_deref()
-                .or(self.chromium_binary.as_deref()),
-        )?;
+        let profile_override = overrides
+            .profile
+            .as_deref()
+            .or(self.chromium_profile.as_deref());
+        let profile = match profile_override {
+            Some(path) => paths::find_profile(Some(path))?,
+            None => paths::find_profile(None).unwrap_or_default(),
+        };
+        let binary_override = overrides
+            .chromium
+            .as_deref()
+            .or(self.chromium_binary.as_deref());
+        let chromium = match binary_override {
+            Some(path) => paths::find_binary(Some(path))?,
+            None => paths::find_binary(None).unwrap_or_default(),
+        };
         let diting_url = overrides
             .diting_url
             .as_deref()

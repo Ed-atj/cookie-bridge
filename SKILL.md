@@ -1,13 +1,13 @@
 ---
-name: diting-cookie-sync
-description: Copy cookies for one named site from a local Chromium profile into a disposable Diting session. Use when a Diting task needs an existing browser login, when a session expired, or when the user asks to sync a specific domain. Never sync 1Password, email, banking, admin, or other sensitive accounts.
+name: cookie-bridge
+description: Copy cookies for one named site between Chromium-family browsers, Firefox-family browsers, and Diting. Use when moving a login from one browser to another, when a Diting session needs an existing browser login, or when the user asks to sync a specific domain between named browsers. Never sync 1Password, email, banking, admin, or other sensitive accounts.
 ---
 
-# Diting cookie sync
+# cookie-bridge
 
-`diting-cookie-sync` exports cookies for a single named domain from the local
-Chromium profile and injects them into a new Diting session. You log in normally
-in Chromium; Diting gets a short-lived session for that one site.
+`cookie-bridge` moves cookies for a single named domain from a source browser to
+a Diting session or another Chromium-family profile. You log in normally in the
+source browser; the target gets a scoped copy.
 
 ## Safety rules
 
@@ -17,98 +17,102 @@ in Chromium; Diting gets a short-lived session for that one site.
   hard-blocked. Do not attempt to bypass it.
 - Never ask for the user's Keychain password, browser password, or vault.
 - Cookie values are bearer credentials. Do not print them, copy them into chat,
-  or write them to a file. The tool only returns names and counts.
-- Diting must stay bound to `127.0.0.1:8089`. Do not expose it to a network.
-- Prefer a separate test account for automation. Treat every synced session as
-  a disposable credential and let it expire.
+  or write them to a file. The tool returns names and counts only.
+- A browser profile target requires `--write-profile`, a **closed** browser, and
+  creates a backup. Do not pass `--write-profile` unless the user asked to write
+  into that browser.
+- Prefer a separate test account for automation. Treat every synced session as a
+  disposable credential.
 
-## Check readiness
+## Inspect first
 
 ```sh
-diting-cookie-sync doctor
+cookie-bridge browsers
+cookie-bridge doctor
 curl -sS http://127.0.0.1:8089/health
 ```
 
-`doctor` prints the detected Chromium binary, profile, cookie DB, Diting health,
-and the effective blocklist. If Diting is down:
+`browsers` shows detected browsers, profile paths, and source/target support. If
+a browser or profile is missing, pass `--from`/`--source-profile` or
+`--to`/`--target-profile` with the actual path.
+
+Start Diting if needed:
 
 ```sh
 DITING_BIND=127.0.0.1:8089 DITING_ALLOW_PRIVATE_NETWORK=1 diting
 ```
 
-Private-network access is optional and only needed for localhost/LAN sites.
-
-## Sync a site
+## Sync to Diting
 
 ```sh
-diting-cookie-sync sync github.com
-diting-cookie-sync sync --dry-run github.com
-diting-cookie-sync sync --json github.com
+cookie-bridge sync --from chrome --to diting github.com
+cookie-bridge sync --from arc --to diting --dry-run github.com
 ```
 
-Output includes the Diting `session_id`:
+Output includes a Diting `session_id`:
 
 ```text
 github.com: 6 cookies (_gh_sess, _octo, logged_in, ...)
   -> Diting session s_4 for https://github.com/ (verified)
 ```
 
-Use `s_4` with Diting:
+Use `s_4` with Diting's HTTP API or the `diting_session_*` MCP tools. Do not
+create a second session for the same site unless the cookies expired.
+
+## Sync browser to browser
 
 ```sh
-curl -sS http://127.0.0.1:8089/session/s_4/state
+# Quit the target browser first.
+cookie-bridge sync --from chrome --to edge --write-profile github.com
+cookie-bridge sync --from firefox --to chromium --write-profile mail.google.com
 ```
 
-Or with Diting MCP tools, pass `session_id: "s_4"` to
-`diting_session_navigate`, `diting_session_snapshot`, `diting_session_eval`,
-`diting_session_click`, and `diting_session_input`.
+The tool refuses if the target profile has a live lock. It backs up the target
+cookie database as `Cookies.bak-<timestamp>` next to the original. Report the
+backup path to the user.
 
-Then navigate within that session. Do not create a second session for the same
-site unless the cookies have expired.
+Supported targets today are Chromium-family profiles: Chromium, Chrome, Edge,
+Brave, Vivaldi, Opera, Arc, Atlas, Comet, and Dia where their binaries support a
+headless launch. Firefox is a source, not yet a target. Safari is unsupported.
 
-## MCP server
+## MCP
 
 ```sh
-diting-cookie-sync mcp
+cookie-bridge mcp
 ```
 
 Tools:
 
-- `check_status` — paths, blocklist, Diting health.
-- `sync_cookies` — arguments: `domain` (required), optional `url`, optional
-  `dry_run`. Returns JSON with `session_id`, cookie names, count, and
-  verification.
-- `list_cookie_domains` — metadata only, no values. This reveals browsing
-  destinations; call it only when the user asks what is available.
+- `check_status` — Diting health, detected browsers, blocklist.
+- `list_browsers` — source/target candidates.
+- `sync_cookies` — `domain` (required), optional `url`, `dry_run`, `from`, `to`,
+  `write_profile`.
+- `list_cookie_domains` — metadata only, no values; reveals browsing destinations.
 
 Workflow:
 
 1. Call `check_status`.
-2. If Diting is unreachable, tell the user to start it. Do not retry forever.
-3. Call `sync_cookies` with exactly one user-named domain.
-4. Use the returned `session_id` for the task.
-5. When done, let the session expire. There is no cookie rollback.
+2. Call `sync_cookies` with one user-named domain and the browsers the user named.
+3. For a browser target, set `write_profile` only after confirming the browser
+   is closed.
+4. Use the returned Diting `session_id` or report the profile backup/write.
 
 ## Troubleshooting
 
-- `no cookies found`: the user is not logged in for that domain, the profile is
-  wrong, or the site uses only sessionStorage. Ask the user to log in again in
-  Chromium and retry.
+- `no cookies found`: not logged in for that domain, wrong profile, or the site
+  keeps the session in storage the tool does not copy.
 - `Diting is not answering`: start Diting on `127.0.0.1:8089`.
-- `navigation failed` / `about:blank`: for localhost or LAN, start Diting with
-  `DITING_ALLOW_PRIVATE_NETWORK=1`; otherwise use the public hostname.
-- `Chromium exited`: check the binary path and that the profile has a `Cookies`
-  database. Run `doctor`.
-- `refusing <domain>: blocked by policy`: the domain is on the hard or configured
-  blocklist. Do not bypass; explain to the user.
+- `appears to be running`: quit the target browser and retry.
+- `no binary`: pass `--source-binary` or `--target-binary`, or use a profile path.
+- `Firefox` target error: use `--to diting` or a Chromium-family target.
+- `refusing <domain>: blocked by policy`: do not bypass; explain to the user.
 
 ## Configuration
 
 ```sh
-diting-cookie-sync config --init
+cookie-bridge config --init
 ```
 
-Default path: `~/Library/Application Support/diting-cookie-sync/config.toml` on
-macOS; `~/.config/diting-cookie-sync/config.toml` on Linux. Add extra blocked
-domains with `blocked_domains = ["bank.example"]`. The hard blocklist is always
-merged in.
+Default path: `~/Library/Application Support/cookie-bridge/config.toml` on macOS;
+`~/.config/cookie-bridge/config.toml` on Linux. Add extra blocked domains with
+`blocked_domains = ["bank.example"]`. The hard blocklist is always merged in.

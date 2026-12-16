@@ -28,11 +28,11 @@ fn fake_profile() -> (TempDir, PathBuf, PathBuf) {
 }
 
 fn bin() -> Command {
-    Command::cargo_bin("diting-cookie-sync").unwrap()
+    Command::cargo_bin("cookie-bridge").unwrap()
 }
 
 fn bin_path() -> PathBuf {
-    assert_cmd::cargo::cargo_bin("diting-cookie-sync")
+    assert_cmd::cargo::cargo_bin("cookie-bridge")
 }
 
 #[test]
@@ -41,7 +41,7 @@ fn help_mentions_tool_and_commands() {
         .arg("--help")
         .assert()
         .success()
-        .stdout(predicate::str::contains("diting-cookie-sync"))
+        .stdout(predicate::str::contains("cookie-bridge"))
         .stdout(predicate::str::contains("sync"))
         .stdout(predicate::str::contains("mcp"));
 }
@@ -70,9 +70,9 @@ fn list_reads_cookie_domains_without_decrypting() {
             config.to_str().unwrap(),
             "list",
             "--json",
-            "--profile",
+            "--from",
             profile.to_str().unwrap(),
-            "--chromium",
+            "--source-binary",
             chromium.to_str().unwrap(),
         ])
         .output()
@@ -130,7 +130,7 @@ async fn mcp_lists_tools_over_stdio() {
         .expect("initialize response timed out")
         .unwrap();
     assert!(line.contains("\"id\":1"), "{line}");
-    assert!(line.contains("diting-cookie-sync"), "{line}");
+    assert!(line.contains("cookie-bridge"), "{line}");
 
     stdin
         .write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n")
@@ -149,6 +149,7 @@ async fn mcp_lists_tools_over_stdio() {
         .unwrap();
     assert!(line.contains("sync_cookies"), "{line}");
     assert!(line.contains("check_status"), "{line}");
+    assert!(line.contains("list_browsers"), "{line}");
     assert!(line.contains("list_cookie_domains"), "{line}");
 
     child.kill().await.ok();

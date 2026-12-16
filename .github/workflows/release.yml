@@ -95,17 +95,17 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p pkg
-          bin="target/${{ matrix.target }}/release/diting-cookie-sync"
+          bin="target/${{ matrix.target }}/release/cookie-bridge"
           if [[ "${{ matrix.target }}" == *windows* ]]; then
             bin="${bin}.exe"
-            cp "$bin" pkg/diting-cookie-sync.exe
+            cp "$bin" pkg/cookie-bridge.exe
           else
-            cp "$bin" pkg/diting-cookie-sync
+            cp "$bin" pkg/cookie-bridge
           fi
           cp LICENSE pkg/LICENSE
           cp README.md pkg/README.md
           cp SKILL.md pkg/SKILL.md
-          tar -czf "diting-cookie-sync-${TAG}-${{ matrix.target }}.tar.gz" -C pkg .
+          tar -czf "cookie-bridge-${TAG}-${{ matrix.target }}.tar.gz" -C pkg .
 
       - name: Smoke test native binary
         shell: bash
@@ -124,18 +124,18 @@ jobs:
             exit 0
           fi
           mkdir -p smoke
-          tar -xzf "diting-cookie-sync-${TAG}-${{ matrix.target }}.tar.gz" -C smoke
+          tar -xzf "cookie-bridge-${TAG}-${{ matrix.target }}.tar.gz" -C smoke
           if [[ "${{ matrix.target }}" == *windows* ]]; then
-            ./smoke/diting-cookie-sync.exe --version
+            ./smoke/cookie-bridge.exe --version
           else
-            ./smoke/diting-cookie-sync --version
+            ./smoke/cookie-bridge --version
           fi
 
       - name: Upload tarball
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}
-          path: diting-cookie-sync-*.tar.gz
+          path: cookie-bridge-*.tar.gz
           if-no-files-found: error
 
   release:

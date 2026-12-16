@@ -278,3 +278,128 @@ impl Cdp {
         }
     }
 }
+
+#[derive(Debug, Clone)]
+pub struct ImportReport {
+    pub written: usize,
+    pub missing: Vec<String>,
+}
+
+/// Write cookies into a copied Chromium profile via CDP.
+///
+/// The caller is responsible for copying the profile and for copying the
+/// resulting cookie database back after this function returns.
+pub async fn import_cookies(
+    chromium: &Path,
+    user_data: &Path,
+    cookies: &[CdpCookie],
+    timeout: Duration,
+) -> Result<ImportReport> {
+    if cookies.is_empty() {
+        bail!("no cookies to import");
+    }
+    let port = free_port()?;
+    let mut child = launch(chromium, user_data, port)?;
+    let stderr = Arc::new(Mutex::new(String::new()));
+    capture_stderr(&mut child, Arc::clone(&stderr));
+
+    let outcome = async {
+        let ws_url = wait_for_target(port, timeout, &mut child, &stderr).await?;
+        let mut cdp = Cdp::connect(&ws_url).await?;
+        cdp.command("Network.enable", json!({})).await?;
+        cdp.command("Page.enable", json!({})).await?;
+        let payload = cookies.iter().map(chromium_cookie).collect::<Vec<_>>();
+        cdp.command("Network.setCookies", json!({ "cookies": payload }))
+            .await?;
+
+        let urls = cookies
+            .iter()
+            .filter_map(cookie_url)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        let response = cdp
+            .command("Network.getCookies", json!({ "urls": urls }))
+            .await?;
+        let present: Vec<CdpCookie> = serde_json::from_value(
+            response
+                .get("cookies")
+                .cloned()
+                .unwrap_or_else(|| Value::Array(Vec::new())),
+        )
+        .context("parsing target cookies after import")?;
+        let names: std::collections::HashSet<&str> =
+            present.iter().map(|cookie| cookie.name.as_str()).collect();
+        let missing = cookies
+            .iter()
+            .filter(|cookie| !names.contains(cookie.name.as_str()))
+            .map(|cookie| cookie.name.clone())
+            .collect::<Vec<_>>();
+        Ok::<_, anyhow::Error>(ImportReport {
+            written: cookies.len() - missing.len(),
+            missing,
+        })
+    }
+    .await;
+
+    let _ = close_browser(port).await;
+    let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
+    let _ = child.kill().await;
+    outcome
+}
+
+async fn close_browser(port: u16) -> Result<()> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(2))
+        .build()?;
+    let response = client
+        .get(format!("http://localhost:{port}/json/version"))
+        .send()
+        .await?;
+    let version: Value = response.json().await?;
+    let Some(ws_url) = version.get("webSocketDebuggerUrl").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    let mut cdp = Cdp::connect(ws_url).await?;
+    let _ = tokio::time::timeout(
+        Duration::from_secs(3),
+        cdp.command("Browser.close", json!({})),
+    )
+    .await;
+    Ok(())
+}
+
+fn chromium_cookie(cookie: &CdpCookie) -> Value {
+    let mut value = json!({
+        "name": cookie.name,
+        "value": cookie.value,
+        "path": if cookie.path.is_empty() { "/" } else { &cookie.path },
+        "secure": cookie.secure,
+        "httpOnly": cookie.http_only,
+        "url": cookie_url(cookie),
+    });
+    if cookie.domain.starts_with('.') {
+        value["domain"] = Value::String(cookie.domain.clone());
+    }
+    if !cookie.same_site.is_empty() && cookie.same_site != "Unspecified" {
+        value["sameSite"] = Value::String(cookie.same_site.clone());
+    }
+    if !cookie.session && cookie.expires.is_finite() && cookie.expires > 0.0 {
+        value["expires"] = json!(cookie.expires);
+    }
+    value
+}
+
+fn cookie_url(cookie: &CdpCookie) -> Option<String> {
+    let host = cookie.domain.trim_start_matches('.');
+    if host.is_empty() {
+        return None;
+    }
+    let scheme = if cookie.secure { "https" } else { "http" };
+    let path = if cookie.path.is_empty() {
+        "/"
+    } else {
+        &cookie.path
+    };
+    Some(format!("{scheme}://{host}{path}"))
+}

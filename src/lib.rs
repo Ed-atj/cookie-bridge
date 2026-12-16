@@ -3,15 +3,18 @@
 //! The library is split into a small Chromium/CDP exporter, a Diting HTTP
 //! client, and an orchestration layer used by both the CLI and the MCP server.
 
+pub mod browser;
 pub mod cdp;
 pub mod config;
 pub mod cookie;
 pub mod diting;
 pub mod domain;
+pub mod firefox;
 pub mod mcp;
 pub mod paths;
 pub mod profile;
 pub mod sync;
+pub mod target_chromium;
 
 /// Default Diting HTTP endpoint.
 pub const DEFAULT_DITING_URL: &str = "http://127.0.0.1:8089";

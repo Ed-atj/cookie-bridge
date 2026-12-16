@@ -1,21 +1,35 @@
 <div align="center">
 
-# diting-cookie-sync
+# cookie-bridge
 
-**Give a Diting session the logins you already have in Chromium — for one named site at a time.**
+**Move browser logins between Chromium, Firefox, and AI browsers — one Rust binary.**
 
-[![CI](https://github.com/hongkongkiwi-ai-lab/diting-cookie-sync/actions/workflows/ci.yml/badge.svg)](https://github.com/hongkongkiwi-ai-lab/diting-cookie-sync/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/hongkongkiwi-ai-lab/diting-cookie-sync?style=flat-square&color=0e9488)](https://github.com/hongkongkiwi-ai-lab/diting-cookie-sync/releases/latest)
+[![CI](https://github.com/hongkongkiwi-ai-lab/cookie-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/hongkongkiwi-ai-lab/cookie-bridge/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/hongkongkiwi-ai-lab/cookie-bridge?style=flat-square&color=0e9488)](https://github.com/hongkongkiwi-ai-lab/cookie-bridge/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT-0e9488?style=flat-square)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.89%2B-0e9488?style=flat-square&logo=rust&logoColor=white)](Cargo.toml)
 [![MCP](https://img.shields.io/badge/MCP-stdio-0e9488?style=flat-square)](https://modelcontextprotocol.io)
 
 </div>
 
-`diting-cookie-sync` copies cookies for a site you name from your local Chromium
-profile into a fresh [Diting](https://github.com/yinnho/diting) session. You log
-in normally in your browser; Diting gets a temporary, disposable session for
-that one site. It is a CLI and an MCP stdio server in one Rust binary.
+`cookie-bridge` copies cookies for a site you name from one browser into a
+Diting session or another Chromium-family profile. You log in normally in the
+source browser; the target gets a scoped, temporary or backed-up copy.
+
+## Browser support
+
+| Family | Browsers | Source | Target |
+|---|---|---|---|
+| Chromium | Chromium, ungoogled-chromium, Chrome, Edge, Brave, Vivaldi, Opera, Arc, ChatGPT Atlas, Perplexity Comet, Dia | Yes | Yes, when closed |
+| Firefox | Firefox, Zen, LibreWolf, Waterfox, Mullvad Browser | Yes | Not yet |
+| WebKit | Safari, Orion | Not yet | No |
+| Agent engine | Diting | Yes | Yes |
+| Custom | Any standard Chromium profile | Yes | Yes, with `--target-profile` |
+
+Most AI browsers are Chromium-based. Arc, Atlas, Comet and Dia are auto-detected
+when their profiles exist; otherwise pass `--from`/`--source-profile` or
+`--to`/`--target-profile` with the profile directory. Chromium targets use the
+browser's own binary, so its Keychain/DPAPI/libsecret key is respected.
 
 ## Security first
 
@@ -25,11 +39,9 @@ without your password or 2FA.
 - **1Password, `1passwordusercontent.com`, and `agilebits.com` are hard-blocked.**
   They cannot be exported even if requested.
 - Only domains you explicitly name are exported. There is no "sync all" mode.
-- Cookie values are never printed, logged, or written to disk by this tool. A
-  temporary headless Chromium decrypts them in memory and the temporary profile
-  is deleted.
-- The sync is one-way and a snapshot. Logging out of Chromium does not revoke the
-  Diting copy; sessions expire on their own.
+- Cookie values are never printed or logged by the sync path.
+- Writing to a browser profile requires `--write-profile`, a **closed** browser,
+  and creates a timestamped `Cookies.bak-*` backup first.
 - Diting should stay bound to `127.0.0.1`. Do not expose its port.
 - Do not sync email, banking, admin, or password-manager sessions.
 
@@ -39,24 +51,68 @@ See [SECURITY.md](SECURITY.md) for the full model.
 
 Requirements:
 
+- A Chromium-family or Firefox-family browser profile
 - [Diting](https://github.com/yinnho/diting) reachable at
-  `http://127.0.0.1:8089`
-- A Chromium-family browser with a cookie database (ungoogled Chromium, Chromium,
-  Chrome, Brave, or Edge)
+  `http://127.0.0.1:8089` for the Diting target
 - Rust 1.89+ to build from source
 
-Build and install:
-
 ```sh
-cargo install --git https://github.com/hongkongkiwi-ai-lab/diting-cookie-sync --locked
+cargo install --git https://github.com/hongkongkiwi-ai-lab/cookie-bridge --locked
 ```
 
 Or from a clone:
 
 ```sh
 cargo build --release --locked
-./target/release/diting-cookie-sync --help
+./target/release/cookie-bridge --help
 ```
+
+## Use
+
+```sh
+# See what is installed and which profiles are usable
+cookie-bridge browsers
+
+# Chrome → a fresh Diting session
+cookie-bridge sync --from chrome --to diting github.com
+
+# Chrome → Edge, with Edge closed
+cookie-bridge sync --from chrome --to edge --write-profile github.com
+
+# Firefox → Chromium profile
+cookie-bridge sync --from firefox --to chromium --write-profile mail.google.com
+
+# Inspect cookie names/counts without writing anything
+cookie-bridge sync --from arc --dry-run github.com
+
+# Cookie-domain metadata only, no values
+cookie-bridge list --from firefox
+
+# Health and detected paths
+cookie-bridge doctor
+
+# Create a config file
+cookie-bridge config --init
+```
+
+`--from` accepts a browser id (`chrome`, `edge`, `firefox`, `arc`, `atlas`,
+`comet`, `dia`, `brave`, `vivaldi`, `opera`, `chromium`, `zen`, ...) or a profile
+path. `--to` defaults to `diting`; any other value is a Chromium-family browser
+id or profile path.
+
+For custom profiles:
+
+```sh
+cookie-bridge sync \
+  --from /path/to/source/Default \
+  --source-binary /Applications/Chromium.app/Contents/MacOS/Chromium \
+  --to /path/to/target/Default \
+  --target-binary /Applications/Chromium.app/Contents/MacOS/Chromium \
+  --write-profile github.com
+```
+
+A browser target refuses to run while that browser is open. Quit it first. The
+original cookie database is backed up next to the profile before the write.
 
 Start Diting with private-network access if you need localhost/LAN sessions:
 
@@ -64,113 +120,82 @@ Start Diting with private-network access if you need localhost/LAN sessions:
 DITING_BIND=127.0.0.1:8089 DITING_ALLOW_PRIVATE_NETWORK=1 diting
 ```
 
-Without `DITING_ALLOW_PRIVATE_NETWORK=1`, Diting keeps the cookies but refuses to
-navigate to a private IP.
-
-## Use
-
-```sh
-# Sync one site
-diting-cookie-sync sync github.com
-
-# Inspect first, create no session
-diting-cookie-sync sync --dry-run figma.com
-
-# Use the local profile or binary explicitly
-diting-cookie-sync sync --profile ~/Library/Application\ Support/Chromium/Default github.com
-
-# Local test
-diting-cookie-sync sync --url http://127.0.0.1:8787/ 127.0.0.1
-
-# What is in the profile? Metadata only, no cookie values.
-diting-cookie-sync list
-
-# Does everything resolve?
-diting-cookie-sync doctor
-
-# Create a config file
-diting-cookie-sync config --init
-```
-
-Example output:
-
-```text
-github.com: 6 cookies (_gh_sess, _octo, logged_in, ...)
-  -> Diting session s_1 for https://github.com/ (verified)
-```
-
-Use the `session_id` with Diting's HTTP API or the `diting_session_*` MCP tools.
-Each run creates a new session; sessions are temporary by design.
-
-`--json` emits a machine-readable result for scripts.
-
 ## MCP
 
-Add the server to your MCP client. Generic stdio configuration:
+Generic stdio configuration:
 
 ```json
 {
   "mcpServers": {
-    "diting-cookie-sync": {
-      "command": "diting-cookie-sync",
+    "cookie-bridge": {
+      "command": "cookie-bridge",
       "args": ["mcp"]
     }
   }
 }
 ```
 
-OpenCode-style local MCP entry:
+OpenCode-style local entry:
 
 ```json
 {
   "mcp": {
-    "diting-cookie-sync": {
+    "cookie-bridge": {
       "type": "local",
-      "command": ["diting-cookie-sync", "mcp"],
+      "command": ["cookie-bridge", "mcp"],
       "enabled": true
     }
   }
 }
 ```
 
-The MCP server exposes:
+Tools:
 
 | Tool | Purpose |
-| --- | --- |
-| `check_status` | Diting reachability, Chromium/profile paths, blocklist |
-| `sync_cookies` | Export one named domain and create a Diting session |
-| `list_cookie_domains` | Cookie domain/count metadata, no values |
+|---|---|
+| `check_status` | Diting health, detected browsers, blocklist |
+| `list_browsers` | Installed source/target candidates |
+| `sync_cookies` | `domain`, optional `from`, `to`, `write_profile`, `dry_run` |
+| `list_cookie_domains` | Domain/count metadata, no values |
 
-The server instructions tell agents to check status first and to never sync
-1Password. `list_cookie_domains` reveals browsing destinations to the caller, so
-it is opt-in.
+The MCP server never writes a profile unless `write_profile: true` is passed, and
+it still refuses a running browser.
 
 ## How it works
 
-1. Opens the profile's `Cookies` database read-only and copies it with SQLite's
-   online backup API.
-2. Copies `Local State` into a temporary user-data directory.
-3. Launches headless Chromium on that copy. Chromium itself decrypts cookies
-   using the platform key (Keychain on macOS, libsecret on Linux, DPAPI on
-   Windows).
-4. Navigates to the requested landing URL and reads cookies over the Chrome
-   DevTools Protocol.
-5. Filters to the requested domain and its parent-domain cookies, drops blocked
-   domains, and de-duplicates.
-6. Creates a Diting session with the cookies injected before navigation.
-7. Verifies the cookie names via Diting's metadata endpoint, then kills Chromium
-   and deletes the temporary profile.
+### Chromium source
 
-The tool never asks for your browser password, Keychain password, or vault
-password. It never reads Chromium's encryption key directly.
+1. Copies the profile's `Cookies` database with SQLite's online backup API.
+2. Copies `Local State` into a temporary profile.
+3. Launches the source browser headless on the copy; that browser decrypts its
+   own cookies using the platform key.
+4. Reads cookies for the named domain over CDP.
+
+### Firefox source
+
+Reads `moz_cookies` from the profile's `cookies.sqlite`. Firefox stores values
+in plaintext.
+
+### Chromium target
+
+1. Refuses if the target browser is running.
+2. Backs up the target `Cookies` database.
+3. Launches the target browser headless on a temporary profile copy and writes
+   cookies via CDP.
+4. Closes the browser gracefully, then copies the updated database back.
+
+### Diting target
+
+Creates a session with the cookies injected before navigation, then verifies the
+cookie names through Diting's metadata route.
 
 ## Configuration
 
 Default path:
 
-- macOS: `~/Library/Application Support/diting-cookie-sync/config.toml`
-- Linux: `${XDG_CONFIG_HOME:-~/.config}/diting-cookie-sync/config.toml`
-- Windows: `%APPDATA%\diting-cookie-sync\config.toml`
+- macOS: `~/Library/Application Support/cookie-bridge/config.toml`
+- Linux: `${XDG_CONFIG_HOME:-~/.config}/cookie-bridge/config.toml`
+- Windows: `%APPDATA%\cookie-bridge\config.toml`
 
 ```toml
 diting_url = "http://127.0.0.1:8089"
@@ -182,9 +207,19 @@ chromium_timeout_secs = 15
 ```
 
 Environment overrides: `DITING_URL`, `CHROMIUM_BIN`, `CHROMIUM_PROFILE`,
-`DITING_COOKIE_SYNC_CONFIG`.
+`COOKIE_BRIDGE_CONFIG`. The legacy `DITING_COOKIE_SYNC_CONFIG` is still read.
 
 The hard blocklist cannot be disabled. Extra blocked domains are additive.
+
+## Limitations
+
+- Safari's `Cookies.binarycookies` + Keychain format is not supported yet.
+- Firefox profile writes are not implemented yet; Firefox is a source.
+- Live browser-to-browser writes are not supported. Close the target browser.
+- Headless support varies by AI browser. If a target cannot launch headlessly,
+  use a Chromium profile or the Diting target.
+- Cookie values are snapshots; logging out of the source does not revoke the
+  target copy.
 
 ## Development
 
@@ -195,7 +230,7 @@ cargo test --all --locked
 cargo build --release --locked
 ```
 
-Or with `just`: `just check`.
+Or `just check`.
 
 The repository includes an installable agent skill in [SKILL.md](SKILL.md).
 Releases are built for macOS (arm64/x86_64), Linux (x86_64/arm64), and Windows
@@ -203,4 +238,5 @@ Releases are built for macOS (arm64/x86_64), Linux (x86_64/arm64), and Windows
 
 ## License
 
-MIT. Not affiliated with Diting, Chromium, Google, or 1Password.
+MIT. Not affiliated with any browser vendor, Diting, Chromium, Google, Mozilla,
+Microsoft, OpenAI, or Perplexity.
