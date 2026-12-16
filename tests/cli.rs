@@ -1,0 +1,155 @@
+use std::path::PathBuf;
+use std::time::Duration;
+
+use assert_cmd::Command;
+use predicates::prelude::*;
+use rusqlite::Connection;
+use serde_json::json;
+use tempfile::TempDir;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::Command as TokioCommand;
+
+fn fake_profile() -> (TempDir, PathBuf, PathBuf) {
+    let temp = tempfile::tempdir().unwrap();
+    let profile = temp.path().join("Default");
+    std::fs::create_dir_all(&profile).unwrap();
+    let conn = Connection::open(profile.join("Cookies")).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE cookies (host_key TEXT, name TEXT);\
+         INSERT INTO cookies VALUES ('.example.com', 'a');\
+         INSERT INTO cookies VALUES ('example.com', 'b');\
+         INSERT INTO cookies VALUES ('.1password.com', 'c');",
+    )
+    .unwrap();
+    std::fs::write(temp.path().join("Local State"), b"{}").unwrap();
+    let chromium = temp.path().join("chromium");
+    std::fs::write(&chromium, b"#!/bin/sh\n").unwrap();
+    (temp, profile, chromium)
+}
+
+fn bin() -> Command {
+    Command::cargo_bin("diting-cookie-sync").unwrap()
+}
+
+fn bin_path() -> PathBuf {
+    assert_cmd::cargo::cargo_bin("diting-cookie-sync")
+}
+
+#[test]
+fn help_mentions_tool_and_commands() {
+    bin()
+        .arg("--help")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("diting-cookie-sync"))
+        .stdout(predicate::str::contains("sync"))
+        .stdout(predicate::str::contains("mcp"));
+}
+
+#[test]
+fn config_init_writes_sample() {
+    let temp = tempfile::tempdir().unwrap();
+    let config = temp.path().join("config.toml");
+    bin()
+        .args(["--config", config.to_str().unwrap(), "config", "--init"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("wrote"));
+    assert!(config.is_file());
+    let text = std::fs::read_to_string(config).unwrap();
+    assert!(text.contains("diting_url"));
+}
+
+#[test]
+fn list_reads_cookie_domains_without_decrypting() {
+    let (temp, profile, chromium) = fake_profile();
+    let config = temp.path().join("none.toml");
+    let output = bin()
+        .args([
+            "--config",
+            config.to_str().unwrap(),
+            "list",
+            "--json",
+            "--profile",
+            profile.to_str().unwrap(),
+            "--chromium",
+            chromium.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let domains: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(domains.iter().any(|d| d["domain"] == "example.com"));
+    assert!(!domains.iter().any(|d| d["domain"] == "1password.com"));
+}
+
+#[tokio::test]
+async fn mcp_lists_tools_over_stdio() {
+    let (temp, profile, chromium) = fake_profile();
+    let config = temp.path().join("none.toml");
+    let mut child = TokioCommand::new(bin_path())
+        .args([
+            "--config",
+            config.to_str().unwrap(),
+            "mcp",
+            "--profile",
+            profile.to_str().unwrap(),
+            "--chromium",
+            chromium.to_str().unwrap(),
+        ])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    let initialize = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2024-11-05",
+            "capabilities": {},
+            "clientInfo": {"name": "integration-test", "version": "0.0.0"}
+        }
+    });
+    stdin
+        .write_all(format!("{initialize}\n").as_bytes())
+        .await
+        .unwrap();
+    stdin.flush().await.unwrap();
+    let mut line = String::new();
+    tokio::time::timeout(Duration::from_secs(10), stdout.read_line(&mut line))
+        .await
+        .expect("initialize response timed out")
+        .unwrap();
+    assert!(line.contains("\"id\":1"), "{line}");
+    assert!(line.contains("diting-cookie-sync"), "{line}");
+
+    stdin
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n")
+        .await
+        .unwrap();
+    stdin.flush().await.unwrap();
+    stdin
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n")
+        .await
+        .unwrap();
+    stdin.flush().await.unwrap();
+    line.clear();
+    tokio::time::timeout(Duration::from_secs(10), stdout.read_line(&mut line))
+        .await
+        .expect("tools/list response timed out")
+        .unwrap();
+    assert!(line.contains("sync_cookies"), "{line}");
+    assert!(line.contains("check_status"), "{line}");
+    assert!(line.contains("list_cookie_domains"), "{line}");
+
+    child.kill().await.ok();
+}

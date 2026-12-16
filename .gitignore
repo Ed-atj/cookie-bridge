@@ -1,0 +1,17 @@
+# Rust
+target/
+Cargo.lock.bak
+
+# Local data and secrets
+.env
+.env.*
+*.pem
+*.key
+cookies*.txt
+*.log
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
