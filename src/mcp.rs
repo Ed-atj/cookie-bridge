@@ -112,7 +112,7 @@ impl DitingCookieSyncServer {
 #[allow(clippy::unused_async_trait_impl)]
 #[tool_handler(
     name = "diting-cookie-sync",
-    version = "0.1.0",
+    version = "0.1.1",
     instructions = "Sync cookies from the local Chromium profile into a temporary Diting session. Call check_status first, then sync_cookies with one domain. 1Password is always blocked; never ask to sync it. Cookies are bearer credentials, so only sync sites the user explicitly names."
 )]
 impl ServerHandler for DitingCookieSyncServer {
@@ -120,7 +120,7 @@ impl ServerHandler for DitingCookieSyncServer {
         ServerConfig::new(
             ServerCapabilities::builder().enable_tools().build(),
         )
-        .with_server_info(Implementation::new("diting-cookie-sync", "0.1.0"))
+        .with_server_info(Implementation::new("diting-cookie-sync", "0.1.1"))
         .with_instructions(
             "Sync cookies from the local Chromium profile into a temporary Diting session. Tools: check_status, sync_cookies, list_cookie_domains. 1Password is always blocked. Never sync a site the user did not explicitly name.",
         )
