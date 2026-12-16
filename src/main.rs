@@ -413,9 +413,11 @@ fn list_command(args: &ListArgs, config_path: Option<&std::path::Path>) -> Resul
     Ok(())
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(clippy::unused_async))]
 async fn launch_command(args: &LaunchArgs) -> Result<()> {
     #[cfg(not(target_os = "macos"))]
     {
+        let _ = args;
         anyhow::bail!(
             "launch helper is macOS-only; start the app with --remote-debugging-port manually"
         );
