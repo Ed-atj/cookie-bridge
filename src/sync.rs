@@ -120,7 +120,8 @@ pub async fn run(settings: &Settings, request: SyncRequest) -> Result<Vec<Domain
         match client.create_session(&request.landing_url, &cookies).await {
             Ok(outcome) => {
                 result.session_id = Some(outcome.session_id);
-                result.verified = outcome.missing.is_empty();
+                result.verified =
+                    outcome.missing.is_empty() && outcome.verified_count == outcome.cookie_count;
                 result.missing = outcome.missing;
                 result.cookie_count = outcome.cookie_count;
             }
