@@ -266,6 +266,7 @@ fn default_binary(family: Family) -> Option<PathBuf> {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn safari_cookie_files(home: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for path in [
