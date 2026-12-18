@@ -21,7 +21,9 @@ clap = { version = "4", features = ["derive", "env"] }
 dirs = "6"
 futures-util = "0.3"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
-rmcp = { version = "3.11", features = [
+rmcp = { version = "3.11", default-features = false, features = [
+    "base64",
+    "skill-digest",
     "server",
     "macros",
     "transport-io",

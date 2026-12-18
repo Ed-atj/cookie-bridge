@@ -131,7 +131,10 @@ async fn mcp_lists_tools_over_stdio() {
         .expect("initialize response timed out")
         .unwrap();
     assert!(line.contains("\"id\":1"), "{line}");
-    assert!(line.contains("cookie-bridge"), "{line}");
+    let init: serde_json::Value = serde_json::from_str(&line).unwrap();
+    let server = &init["result"]["serverInfo"];
+    assert_eq!(server["name"], env!("CARGO_PKG_NAME"));
+    assert_eq!(server["version"], env!("CARGO_PKG_VERSION"));
 
     stdin
         .write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n")

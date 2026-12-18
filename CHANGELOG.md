@@ -15,6 +15,8 @@ Keep a Changelog, and the project uses semantic versioning.
 
 ### Fixed
 
+- MCP now reports the same version as the CLI on every release.
+- Disabled the unused optional `chrono` integration in the MCP dependency.
 - Manual releases build the selected tag and verify the same commit before
   publishing.
 
