@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
@@ -77,9 +80,9 @@ jobs:
           import pathlib
           import sys
 
-          path = pathlib.Path("SKILL.md")
+          path = pathlib.Path("skills/cookie-bridge/SKILL.md")
           if not path.is_file():
-              sys.exit("SKILL.md is missing at the repo root")
+              sys.exit(f"{path} is missing")
 
           text = path.read_text(encoding="utf-8")
           if not text.startswith("---\n"):
@@ -109,3 +112,6 @@ jobs:
 
           print("SKILL.md ok: %d body lines" % len(body))
           PY
+
+      - name: Test skills CLI install in an isolated home
+        run: bash scripts/check-skill.sh

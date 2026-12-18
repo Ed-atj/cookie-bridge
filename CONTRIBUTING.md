@@ -10,7 +10,9 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --all --locked
 ```
 
-Or run `just check`.
+Or run `just check`. For changes to the skill or release packaging, run
+`just check-skill` (Node and npm) and `just check-workflows` (actionlint and
+ShellCheck). The installation test uses a temporary home directory.
 
 ## Rules
 

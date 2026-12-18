@@ -92,6 +92,7 @@ async fn mcp_lists_tools_over_stdio() {
     let (temp, profile, chromium) = fake_profile();
     let config = temp.path().join("none.toml");
     let mut child = TokioCommand::new(bin_path())
+        .env("HOME", temp.path())
         .args([
             "--config",
             config.to_str().unwrap(),
@@ -153,5 +154,46 @@ async fn mcp_lists_tools_over_stdio() {
     assert!(line.contains("list_targets"), "{line}");
     assert!(line.contains("list_cookie_domains"), "{line}");
 
+    let request = json!({
+        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "list_targets", "arguments": {"app": "t3"}}
+    });
+    stdin
+        .write_all(format!("{request}\n").as_bytes())
+        .await
+        .unwrap();
+    stdin.flush().await.unwrap();
+    line.clear();
+    tokio::time::timeout(Duration::from_secs(10), stdout.read_line(&mut line))
+        .await
+        .expect("list_targets timed out")
+        .unwrap();
+    let response: serde_json::Value = serde_json::from_str(&line).unwrap();
+    let targets: Vec<serde_json::Value> =
+        serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0]["id"], "t3code");
+
     child.kill().await.ok();
+}
+
+#[test]
+fn t3_inventory_is_scoped_and_separate_from_live_pages() {
+    let home = tempfile::tempdir().unwrap();
+    let output = bin()
+        .env("HOME", home.path())
+        .args(["targets", "--app", "t3", "--json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let targets: Vec<serde_json::Value> = serde_json::from_slice(&output).unwrap();
+    assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0]["id"], "t3code");
+    bin()
+        .args(["targets", "--app", "t3", "--cdp-url", "http://127.0.0.1:1"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("cannot be used with"));
 }

@@ -3,6 +3,21 @@
 All notable changes to this project are documented here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## [0.5.0] - 2026-12-18
+
+### Added
+
+- T3 Code and T3 Code (Beta) bundle detection on macOS, T3 aliases, and an
+  optional app filter for CLI `targets` and MCP `list_targets`.
+- A standalone `skills/cookie-bridge` package for the skills CLI, with
+  on-demand T3 Code Preview instructions and a checksummed release archive.
+- CI installation tests with the skills CLI.
+
+### Fixed
+
+- Manual releases build the selected tag and verify the same commit before
+  publishing.
+
 ## [0.4.0] - 2026-12-16
 
 ### Added

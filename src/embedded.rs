@@ -22,6 +22,47 @@ pub struct EmbeddedTarget {
     pub note: Option<String>,
 }
 
+/// Filter the built-in app inventory without returning unrelated app paths.
+pub fn matching(app: Option<&str>) -> Vec<EmbeddedTarget> {
+    let mut targets = detect();
+    if let Some(app) = app {
+        targets.retain(|target| target.matches(app));
+    }
+    targets
+}
+
+impl EmbeddedTarget {
+    pub fn matches(&self, name: &str) -> bool {
+        self.id.eq_ignore_ascii_case(name)
+            || self.app.eq_ignore_ascii_case(name)
+            || (self.id == "t3code"
+                && ["t3", "t3-code", "T3 Code"]
+                    .iter()
+                    .any(|alias| name.eq_ignore_ascii_case(alias)))
+    }
+}
+
+fn t3_entry(apps: &Path, support: &Path) -> EmbeddedTarget {
+    // Preserve the original choice when both channels are installed.
+    let beta = "T3 Code (Beta)";
+    let stable = "T3 Code";
+    let app = if !apps.join(format!("{beta}.app")).is_dir()
+        && apps.join(format!("{stable}.app")).is_dir()
+    {
+        stable
+    } else {
+        beta
+    };
+    entry(
+        "t3code",
+        app,
+        apps,
+        &support.join("t3code-v2"),
+        Some("t3code-preview-"),
+        &format!(r#"open -a "{app}" --args --remote-debugging-port=9222"#),
+    )
+}
+
 /// Detect known AI/IDE apps with embedded Chromium browsers.
 #[must_use]
 pub fn detect() -> Vec<EmbeddedTarget> {
@@ -31,14 +72,7 @@ pub fn detect() -> Vec<EmbeddedTarget> {
     let support = home.join("Library").join("Application Support");
     let apps = PathBuf::from("/Applications");
     let mut out = vec![
-        entry(
-            "t3code",
-            "T3 Code (Beta)",
-            &apps,
-            &support.join("t3code-v2"),
-            Some("t3code-preview-"),
-            "open -a \"T3 Code (Beta)\" --args --remote-debugging-port=9222",
-        ),
+        t3_entry(&apps, &support),
         entry(
             "codex",
             "ChatGPT",
@@ -175,4 +209,28 @@ fn find_cookie_db(dir: &Path) -> Option<PathBuf> {
         return Some(dir.join("Network/Cookies"));
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn t3_recognizes_both_bundles_and_keeps_beta_precedence() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let stable = root.join("T3 Code.app");
+        let beta = root.join("T3 Code (Beta).app");
+        fs::create_dir(&stable).unwrap();
+        let target = t3_entry(root, root);
+        assert_eq!(target.app_path, Some(stable));
+        assert!(target.launch.unwrap().contains(r#""T3 Code""#));
+        fs::create_dir(&beta).unwrap();
+        let target = t3_entry(root, root);
+        assert_eq!(target.app_path, Some(beta));
+        for alias in ["t3", "T3 Code", "T3-Code", "t3code", "T3 Code (Beta)"] {
+            assert!(target.matches(alias));
+        }
+        assert!(!target.matches("codex"));
+    }
 }

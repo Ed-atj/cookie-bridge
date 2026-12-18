@@ -42,3 +42,12 @@ release:
 # Install the current checkout.
 install:
     cargo install --path . --locked
+
+# Exercise the skills CLI in a temporary home (requires Node and npm).
+check-skill:
+    bash scripts/check-skill.sh
+
+# Lint GitHub Actions workflows and the skill smoke test.
+check-workflows:
+    actionlint
+    shellcheck scripts/check-skill.sh

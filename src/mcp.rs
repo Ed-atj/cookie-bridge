@@ -65,6 +65,10 @@ struct SyncCookiesArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 struct ListTargetsArgs {
     #[schemars(
+        description = "Filter the built-in app inventory by name or ID, e.g. t3. Omit with cdp_url."
+    )]
+    app: Option<String>,
+    #[schemars(
         description = "Optional running app DevTools URL to list live page targets instead of known built-in apps."
     )]
     cdp_url: Option<String>,
@@ -143,6 +147,12 @@ impl CookieBridgeServer {
         Parameters(args): Parameters<ListTargetsArgs>,
     ) -> Result<String, ErrorData> {
         if let Some(base) = args.cdp_url {
+            if args.app.is_some() {
+                return Err(ErrorData::invalid_params(
+                    "app and cdp_url are mutually exclusive",
+                    None,
+                ));
+            }
             let targets = cdp::live_targets(&base).await.map_err(mcp_error)?;
             return serde_json::to_string_pretty(&json!({
                 "cdp_url": base,
@@ -150,7 +160,7 @@ impl CookieBridgeServer {
             }))
             .map_err(mcp_error);
         }
-        serde_json::to_string_pretty(&embedded::detect()).map_err(mcp_error)
+        serde_json::to_string_pretty(&embedded::matching(args.app.as_deref())).map_err(mcp_error)
     }
 
     #[tool(

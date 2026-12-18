@@ -71,6 +71,31 @@ cargo build --release --locked
 ./target/release/cookie-bridge --help
 ```
 
+## Install the skill for T3 Code with Codex
+
+Install the binary above first. The [skill](skills/cookie-bridge/SKILL.md)
+runs the CLI on demand. It requires no persistent MCP server. The alternative
+[stdio MCP configuration](#mcp) uses the same binary.
+
+```sh
+npx skills add hongkongkiwi-ai-lab/cookie-bridge --skill cookie-bridge -g -a codex
+```
+
+From a checkout, use `skills add . --skill cookie-bridge -g -a codex`.
+For a manual install, the [release](https://github.com/hongkongkiwi-ai-lab/cookie-bridge/releases/latest)
+includes a standalone `*-skill.tar.gz` and `SHA256SUMS`. Extract the verified
+archive into your skills directory. Keep the binary on your PATH.
+
+Start a new turn and ask for a check, for example “Use cookie-bridge to check
+whether T3 Code is installed. Leave my cookies untouched.”
+
+`cookie-bridge targets --app t3 --json` limits the inventory to T3 Code.
+With MCP, call `list_targets` with `{"app":"t3"}`. A missing `app_path` means
+no bundle was found. On macOS the Beta bundle takes precedence when both are
+present. The app inventory is separate from live page discovery. An actual
+transfer requires an explicitly enabled local DevTools endpoint and the
+intended Preview tab. See [built-in app browsers](#built-in-app-browsers).
+
 ## Use
 
 ```sh
@@ -84,7 +109,7 @@ cookie-bridge sync --from chrome --to diting github.com
 cookie-bridge sync --from chrome --to edge --write-profile github.com
 
 # Firefox → Chromium profile
-cookie-bridge sync --from firefox --to chromium --write-profile mail.google.com
+cookie-bridge sync --from firefox --to chromium --write-profile example.com
 
 # Chrome → Firefox profile, with Firefox closed
 cookie-bridge sync --from chrome --to firefox --write-profile github.com
@@ -295,7 +320,6 @@ cargo build --release --locked
 
 Or `just check`.
 
-The repository includes an installable agent skill in [SKILL.md](SKILL.md).
 Releases are built for macOS (arm64/x86_64), Linux (x86_64/arm64), and Windows
 (x86_64).
 

@@ -139,6 +139,9 @@ struct LaunchArgs {
 
 #[derive(Debug, Args)]
 struct TargetsArgs {
+    /// Only show one built-in app by name or ID (e.g. t3)
+    #[arg(long, conflicts_with = "cdp_url")]
+    app: Option<String>,
     /// Show live page targets at this `DevTools` URL
     #[arg(long)]
     cdp_url: Option<String>,
@@ -426,10 +429,7 @@ async fn launch_command(args: &LaunchArgs) -> Result<()> {
     {
         let target = embedded::detect()
             .into_iter()
-            .find(|target| {
-                target.id.eq_ignore_ascii_case(&args.id)
-                    || target.app.eq_ignore_ascii_case(&args.id)
-            })
+            .find(|target| target.matches(&args.id))
             .with_context(|| {
                 format!(
                     "unknown built-in app {:?}; run `cookie-bridge targets`",
@@ -509,7 +509,7 @@ async fn targets_command(args: &TargetsArgs) -> Result<()> {
         }
         return Ok(());
     }
-    let targets = embedded::detect();
+    let targets = embedded::matching(args.app.as_deref());
     if args.json {
         println!("{}", serde_json::to_string_pretty(&targets)?);
         return Ok(());

@@ -24,9 +24,12 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
+      commit: ${{ steps.meta.outputs.commit }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.sha }}
 
       - name: Check tag, Cargo.toml, and CHANGELOG.md
         id: meta
@@ -55,8 +58,11 @@ jobs:
             echo "CHANGELOG.md has no '## [$version]' section" >&2
             exit 1
           fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          {
+            echo "commit=$(git rev-parse HEAD)"
+            echo "tag=$TAG"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
 
   build:
     name: build ${{ matrix.target }}
@@ -78,9 +84,12 @@ jobs:
             runs-on: windows-latest
     env:
       TAG: ${{ needs.verify.outputs.tag }}
+      TARGET: ${{ matrix.target }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
 
       - name: Install Rust target
         run: |
@@ -96,7 +105,7 @@ jobs:
           set -euo pipefail
           mkdir -p pkg
           bin="target/${{ matrix.target }}/release/cookie-bridge"
-          if [[ "${{ matrix.target }}" == *windows* ]]; then
+          if [[ "$TARGET" == *windows* ]]; then
             bin="${bin}.exe"
             cp "$bin" pkg/cookie-bridge.exe
           else
@@ -104,7 +113,7 @@ jobs:
           fi
           cp LICENSE pkg/LICENSE
           cp README.md pkg/README.md
-          cp SKILL.md pkg/SKILL.md
+          cp skills/cookie-bridge/SKILL.md pkg/SKILL.md
           tar -czf "cookie-bridge-${TAG}-${{ matrix.target }}.tar.gz" -C pkg .
 
       - name: Smoke test native binary
@@ -125,7 +134,7 @@ jobs:
           fi
           mkdir -p smoke
           tar -xzf "cookie-bridge-${TAG}-${{ matrix.target }}.tar.gz" -C smoke
-          if [[ "${{ matrix.target }}" == *windows* ]]; then
+          if [[ "$TARGET" == *windows* ]]; then
             ./smoke/cookie-bridge.exe --version
           else
             ./smoke/cookie-bridge --version
@@ -151,6 +160,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          ref: ${{ needs.verify.outputs.commit }}
           fetch-depth: 0
 
       - name: Download tarballs
@@ -159,11 +169,19 @@ jobs:
           path: dist
           merge-multiple: true
 
+      - name: Package standalone skill
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$(git rev-parse HEAD)"
+          mkdir -p skill/cookie-bridge
+          cp skills/cookie-bridge/SKILL.md LICENSE skill/cookie-bridge/
+          tar -czf "dist/cookie-bridge-${TAG}-skill.tar.gz" -C skill cookie-bridge
+
       - name: Write checksums
         run: |
           cd dist
           shasum -a 256 ./*.tar.gz | awk '{ file = $2; sub(/^\.\//, "", file); print $1 "  " file }' | sort -k2 > SHA256SUMS
-          cat SHA256SUMS
+          sha256sum --check SHA256SUMS
 
       - name: Publish
         run: |
